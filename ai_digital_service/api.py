@@ -3,13 +3,13 @@
 import argparse
 import asyncio
 import ipaddress
-import logging
 import math
 import time
 from collections import Counter, deque
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import uvicorn
 from starlette.applications import Starlette
@@ -18,18 +18,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from digital_oracle.http import UrllibJsonClient
-from digital_oracle.providers.polymarket import PolymarketProvider
-
-from .forecast import SOURCES, forecast, periods
-from .sources import history, market_quote
-
-LOG = logging.getLogger("uvicorn.error")
-Snapshot = dict[tuple[str, str], dict]
-
-
-def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+from .archive import Archive
+from .collector import Collector, Snapshot, current, utcnow
+from .factors import WINDOWS
+from .forecast import SOURCES
 
 
 class RateLimit:
@@ -55,70 +47,23 @@ class RateLimit:
         return 0
 
 
-def collect(asset: str, now: datetime) -> Snapshot:
-    days, weeks = periods(asset, now)
-    prices = history(asset)
-    result = {}
-    for horizon, dates in (("day", days), ("week", weeks)):
-        try:
-            record = forecast(asset, horizon, prices, dates)
-        except ValueError as error:
-            LOG.warning("%s %s unavailable: %s", asset, horizon, error)
-            continue
-        record["generated_at"] = utcnow().isoformat()
-        result[asset, horizon] = record
-    return result
-
-
-def current(record: dict | None, now: datetime) -> bool:
-    return record is not None and now < datetime.fromisoformat(record["expires_at"])
-
-
-async def refresh_once(records: Snapshot) -> None:
-    for asset in SOURCES:
-        now = utcnow()
-        pending = [
-            h for h in ("day", "week") if not current(records.get((asset, h)), now)
-        ]
-        if not pending:
-            continue
-        try:
-            fresh = await asyncio.to_thread(collect, asset, now)
-            for horizon in pending:
-                key = asset, horizon
-                if key in fresh:
-                    records[key] = fresh[key]
-        except Exception:
-            LOG.exception("Failed to collect %s", asset)
-    gold = records.get(("gold", "day"))
-    if gold and current(gold, utcnow()):
-        try:
-            provider = PolymarketProvider(
-                UrllibJsonClient(timeout_seconds=6, retry_attempts=1)
-            )
-            gold["polymarket"] = await asyncio.to_thread(
-                market_quote, provider, gold["target"], utcnow()
-            )
-        except Exception:
-            LOG.exception("Gold market quote unavailable")
-
-
-async def refresh(records: Snapshot) -> None:
-    while True:
-        await refresh_once(records)
-        await asyncio.sleep(300)
-
-
 def create_app(
-    records: Snapshot | None = None, *, clock: Callable[[], datetime] = utcnow
+    records: Snapshot | None = None,
+    *,
+    clock: Callable[[], datetime] = utcnow,
+    archive: Archive | None = None,
 ) -> Starlette:
-    live = records is None
-    cache = {} if live else records
+    if records is None and archive is None:
+        archive = Archive(
+            Path.home() / ".local/share/ai-digital-service/archive.sqlite3"
+        )
+    collector = Collector(archive, clock) if records is None else None
+    cache = collector.records if collector else records
     limiter = RateLimit()
 
     @asynccontextmanager
     async def lifespan(app):
-        task = asyncio.create_task(refresh(cache)) if live else None
+        task = asyncio.create_task(collector.run()) if collector else None
         try:
             yield
         finally:
@@ -129,7 +74,7 @@ def create_app(
     async def lookup(request: Request) -> JSONResponse:
         asset = request.path_params["asset"]
         horizon = request.path_params["horizon"]
-        if asset not in SOURCES or horizon not in {"day", "week"}:
+        if asset not in SOURCES or horizon not in WINDOWS:
             return JSONResponse({"error": "unknown_forecast"}, 404)
         item = cache.get((asset, horizon))
         now = clock()
@@ -144,10 +89,48 @@ def create_app(
             and (now - datetime.fromisoformat(quote["quoted_at"])).total_seconds() > 900
         ):
             data["polymarket"] = None
-        return JSONResponse(
-            data,
-            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        return JSONResponse(data)
+
+    async def history(request: Request) -> JSONResponse:
+        asset, horizon = request.path_params["asset"], request.path_params["horizon"]
+        if asset not in SOURCES or horizon not in WINDOWS:
+            return JSONResponse({"error": "unknown_forecast"}, 404)
+        items = (
+            await asyncio.to_thread(archive.forecasts, asset, horizon)
+            if archive
+            else []
         )
+        return JSONResponse({"items": items})
+
+    async def books(request: Request) -> JSONResponse:
+        target = request.path_params.get("target")
+        if target is not None:
+            try:
+                if date.fromisoformat(target).isoformat() != target:
+                    raise ValueError
+            except ValueError:
+                return JSONResponse({"error": "invalid_target"}, 400)
+        items = await asyncio.to_thread(archive.books, target) if archive else []
+        return JSONResponse({"items": items})
+
+    async def factors(request: Request) -> JSONResponse:
+        horizon = request.path_params["horizon"]
+        if horizon not in WINDOWS:
+            return JSONResponse({"error": "unknown_horizon"}, 404)
+        items = await asyncio.to_thread(archive.factors, horizon) if archive else []
+        if not items:
+            return JSONResponse({"error": "factors_unavailable"}, 503)
+        return JSONResponse({"horizon": horizon, "items": items})
+
+    async def markets(request: Request) -> JSONResponse:
+        board = collector.board if collector else {}
+        if not board.get("markets") or clock() - datetime.fromisoformat(
+            board["observed_at"]
+        ) > timedelta(minutes=15):
+            return JSONResponse(
+                {"error": "markets_unavailable"}, 503, headers={"Retry-After": "60"}
+            )
+        return JSONResponse(board)
 
     async def health(request: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
@@ -155,6 +138,11 @@ def create_app(
     app = Starlette(
         routes=[
             Route("/v1/forecast/{asset}/{horizon}", lookup),
+            Route("/v1/history/{asset}/{horizon}", history),
+            Route("/v1/factors/{horizon}", factors),
+            Route("/v1/orderbook/gold/day", books),
+            Route("/v1/orderbook/gold/day/{target}", books),
+            Route("/v1/markets", markets),
             Route("/healthz", health),
         ],
         lifespan=lifespan,
@@ -183,7 +171,10 @@ def create_app(
             or request.headers.get("content-length", "0") != "0"
         ):
             return JSONResponse({"error": "invalid_request"}, 400)
-        return await call_next(request)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=guard)
     return app
@@ -193,9 +184,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--data-dir", type=Path, default=Path.home() / ".local/share/ai-digital-service"
+    )
     args = parser.parse_args()
     uvicorn.run(
-        create_app(),
+        create_app(archive=Archive(args.data_dir / "archive.sqlite3")),
         host=args.host,
         port=args.port,
         workers=1,

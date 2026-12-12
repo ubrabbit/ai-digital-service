@@ -29,20 +29,22 @@ MONTHS = [
 ]
 
 
-def parse_gold(text: str) -> tuple[Observation, ...]:
+def parse_daily(
+    text: str, date_key: str = "date", close_key: str = "close"
+) -> tuple[Observation, ...]:
     # The service returns a JavaScript assignment. Decode the JSON array only.
     _, marker, payload = text.strip().partition("var xau=(")
     if not marker or not payload.endswith(");"):
-        raise ValueError("unexpected XAU response")
+        raise ValueError("unexpected daily response")
     rows = json.loads(payload[:-2])
     if not isinstance(rows, list) or not 1 <= len(rows) <= 10000:
         raise ValueError("unexpected history size")
     result = []
     for row in rows:
-        d = date.fromisoformat(row["date"]).isoformat()
-        close = float(row["close"])
+        d = date.fromisoformat(row[date_key]).isoformat()
+        close = float(row[close_key])
         if not isfinite(close) or close <= 0 or (result and result[-1].date >= d):
-            raise ValueError("invalid XAU series")
+            raise ValueError("invalid daily series")
         result.append(Observation(d, close))
     return tuple(result)
 
@@ -56,13 +58,13 @@ def history(asset: str) -> dict[date, float]:
             .observations
         )
     elif asset == "gold":
-        rows = parse_gold(client.get_text(GOLD_URL, params={"symbol": "XAU"}))
+        rows = parse_daily(client.get_text(GOLD_URL, params={"symbol": "XAU"}))
     else:
         raise ValueError("unknown asset")
     return {date.fromisoformat(row.date): row.value for row in rows}
 
 
-def market_quote(
+def market_book(
     provider: PolymarketProvider, target: str, now: datetime
 ) -> dict | None:
     """Independent Pyth-based daily market. Never use its quote as a model label."""
@@ -83,28 +85,50 @@ def market_quote(
         or {o.name for o in market.outcomes} != {"Up", "Down"}
     ):
         return None
-    token = market.token_id_for("Up")
-    if not token:
-        return None
-    book = provider.get_order_book(token)
-    bid, ask = book.best_bid, book.best_ask
-    if (
-        not book.timestamp_ms
-        or book.token_id != token
-        or book.market_id != market.condition_id
-        or bid is None
-        or ask is None
-        or not 0 < bid <= ask < 1
-        or round(ask - bid, 6) > 0.10
-    ):
-        return None
-    stamp = datetime.fromtimestamp(book.timestamp_ms / 1000, timezone.utc)
-    if not -5 <= (now - stamp).total_seconds() <= 900:
-        return None
-    return {
+    result = {
         "slug": slug,
-        "up_bid": bid,
-        "up_ask": ask,
-        "p_up": round((bid + ask) / 2, 6),
-        "quoted_at": stamp.isoformat(),
+        "target": target,
+        "condition_id": market.condition_id,
+        "quality": "ok",
+        "p_up": None,
+        "observed_at": now.isoformat(),
     }
+    if not market.condition_id or len(market.outcomes) != 2:
+        return None
+    stamps = []
+    for side in ("Up", "Down"):
+        token = market.token_id_for(side)
+        if not token:
+            return None
+        book = provider.get_order_book(token)
+        if (
+            not book.timestamp_ms
+            or book.token_id != token
+            or book.market_id != market.condition_id
+        ):
+            return None
+        stamp = datetime.fromtimestamp(book.timestamp_ms / 1000, timezone.utc)
+        stamps.append(stamp)
+        bid, ask = book.best_bid, book.best_ask
+        if any(not 0 < x < 1 for x in (bid, ask) if x is not None):
+            return None
+        if bid is not None and ask is not None and bid > ask:
+            return None
+        for label, levels in (("bid", book.bids), ("ask", book.asks)):
+            key = f"{side.lower()}_{label}"
+            size = levels[0].size if levels else None
+            if size is not None and (not isfinite(size) or size <= 0):
+                return None
+            result[key] = bid if label == "bid" else ask
+            result[key + "_size"] = size
+        result[side.lower() + "_quoted_at"] = stamp.isoformat()
+        if bid is None or ask is None:
+            result["quality"] = "one_sided"
+        elif round(ask - bid, 6) > 0.10 and result["quality"] == "ok":
+            result["quality"] = "wide"
+    result["quoted_at"] = min(stamps).isoformat()
+    if any(not -5 <= (now - stamp).total_seconds() <= 900 for stamp in stamps):
+        result["quality"] = "stale"
+    if result["quality"] == "ok":
+        result["p_up"] = round((result["up_bid"] + result["up_ask"]) / 2, 6)
+    return result

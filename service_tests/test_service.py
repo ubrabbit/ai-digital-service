@@ -5,10 +5,10 @@ from unittest.mock import patch
 
 from starlette.testclient import TestClient
 
-from ai_digital_service.api import RateLimit, create_app, refresh_once
+from ai_digital_service.api import RateLimit, create_app
 from ai_digital_service.client import fetch_factor, strategy_factor
 from ai_digital_service.forecast import forecast, periods, predict
-from ai_digital_service.sources import market_quote, parse_gold
+from ai_digital_service.sources import market_book, parse_daily
 from digital_oracle.providers._series import Observation
 
 NOW = datetime(2026, 12, 13, tzinfo=timezone.utc)
@@ -50,12 +50,12 @@ class ForecastTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             predict([1] * 399 + [float("nan")])
 
-    def test_parse_gold_strictly(self):
+    def test_parse_daily_strictly(self):
         text = 'var xau=([{"date":"2026-12-11","close":"3729.70"}]);'
-        self.assertEqual(parse_gold(text), (Observation("2026-12-11", 3729.7),))
+        self.assertEqual(parse_daily(text), (Observation("2026-12-11", 3729.7),))
         for bad in [text + "evil()", text.replace("3729.70", "NaN"), "login"]:
             with self.assertRaises(ValueError):
-                parse_gold(bad)
+                parse_daily(bad)
 
     def test_book_identity_spread_and_freshness(self):
         slug = "xauusd-up-or-down-on-december-14-2026"
@@ -72,6 +72,8 @@ class ForecastTests(unittest.TestCase):
         book = SimpleNamespace(
             token_id="u",
             market_id="c",
+            bids=[SimpleNamespace(size=2)],
+            asks=[SimpleNamespace(size=3)],
             best_bid=0.44,
             best_ask=0.52,
             timestamp_ms=int(NOW.timestamp() * 1000),
@@ -83,43 +85,24 @@ class ForecastTests(unittest.TestCase):
             raw={"seriesSlug": "gold-daily-up-or-down"},
         )
         provider = SimpleNamespace(
-            get_event=lambda _: event, get_order_book=lambda _: book
+            get_event=lambda _: event,
+            get_order_book=lambda t: (
+                book if t == "u" else SimpleNamespace(**{**vars(book), "token_id": "d"})
+            ),
         )
-        self.assertEqual(market_quote(provider, "2026-12-14", NOW)["p_up"], 0.48)
+        self.assertEqual(market_book(provider, "2026-12-14", NOW)["p_up"], 0.48)
         for field, value in [
             ("token_id", "wrong"),
             ("timestamp_ms", 1),
             ("best_ask", 0.99),
         ]:
             with patch.object(book, field, value):
-                self.assertIsNone(market_quote(provider, "2026-12-14", NOW))
-
-
-class RefreshTests(unittest.IsolatedAsyncioTestCase):
-    async def test_no_repeat_history_and_quote_failure_isolated(self):
-        def build(asset, now):
-            return {
-                (asset, horizon): {
-                    "target": "2026-12-14",
-                    "expires_at": "2026-12-14T21:00:00+00:00",
-                }
-                for horizon in ("day", "week")
-            }
-
-        cache = {}
-        with (
-            patch("ai_digital_service.api.utcnow", return_value=NOW),
-            patch("ai_digital_service.api.collect", side_effect=build) as collect,
-            patch(
-                "ai_digital_service.api.market_quote", side_effect=TimeoutError
-            ) as quote,
-            self.assertLogs("uvicorn.error", level="ERROR"),
-        ):
-            await refresh_once(cache)
-            await refresh_once(cache)
-        self.assertEqual(len(cache), 4)
-        self.assertEqual(collect.call_count, 2)
-        self.assertEqual(quote.call_count, 2)
+                value = market_book(provider, "2026-12-14", NOW)
+                if field == "token_id":
+                    self.assertIsNone(value)
+                else:
+                    self.assertIsNone(value["p_up"])
+                    self.assertIn(value["quality"], ("wide", "stale"))
 
 
 class ApiTests(unittest.TestCase):
@@ -186,7 +169,7 @@ class ApiTests(unittest.TestCase):
                 NOW,
             )
 
-    def test_expired_market_quote_removed_independently(self):
+    def test_expired_market_book_removed_independently(self):
         self.item["polymarket"] = {
             "quoted_at": "2026-12-12T23:40:00+00:00",
             "p_up": 0.62,

@@ -102,6 +102,7 @@ def forecast(
         "source": SOURCES[asset],
         "horizon": horizon,
         "as_of": origin.isoformat(),
+        "reference_close": values[-1],
         "target": target.isoformat(),
         "as_of_close": closes[origin].isoformat(),
         "expires_at": closes[target].isoformat(),

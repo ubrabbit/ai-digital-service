@@ -7,3 +7,5 @@ tmp_*.py
 *.egg-info/
 build/
 dist/
+
+*.sqlite3*

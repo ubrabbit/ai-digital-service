@@ -1,0 +1,9 @@
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!ai_digital_service/
+!digital_oracle/
+**/__pycache__/
+**/*.pyc
+**/*.sqlite3*
