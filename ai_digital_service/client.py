@@ -6,10 +6,12 @@ from datetime import datetime
 from math import isclose
 from urllib.request import urlopen
 
+from .instruments import ASSETS, HORIZONS, MODEL
+
 
 def fetch_factor(base_url: str, asset: str, horizon: str, now: datetime) -> float:
     """Call once per decision batch using a trusted service base URL."""
-    if asset not in {"gold", "ndx"} or horizon not in {"day", "week"}:
+    if asset not in ASSETS or horizon not in HORIZONS:
         raise ValueError("unsupported forecast")
     url = f"{base_url.rstrip('/')}/v1/forecast/{asset}/{horizon}"
     with urlopen(url, timeout=2) as response:
@@ -20,11 +22,11 @@ def fetch_factor(base_url: str, asset: str, horizon: str, now: datetime) -> floa
 def strategy_factor(record: Mapping, asset: str, horizon: str, now: datetime) -> float:
     """A signed research feature in [-1,1]. Reject stale or future information."""
     if (
-        asset not in {"ndx", "gold"}
-        or horizon not in {"day", "week"}
+        asset not in ASSETS
+        or horizon not in HORIZONS
         or record["asset"] != asset
         or record["horizon"] != horizon
-        or record["model"] != "conditional-frequency-v1"
+        or record.get("model") != MODEL
     ):
         raise ValueError("forecast mismatch")
     origin = datetime.fromisoformat(record["as_of_close"])

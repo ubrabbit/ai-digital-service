@@ -5,16 +5,14 @@ import logging
 import re
 from datetime import date, datetime, timedelta, timezone
 from math import isfinite
-from zoneinfo import ZoneInfo
 
 from digital_oracle.http import UrllibJsonClient
 from digital_oracle.providers._series import Observation
 
-from .forecast import NY
+from .sessions import NY, SHANGHAI
 from .sources import GOLD_URL, FeedClient, parse_daily
 
 LOG = logging.getLogger("uvicorn.error")
-SHANGHAI = ZoneInfo("Asia/Shanghai")
 INSTRUMENTS = {
     "DINIW": "DINIW",
     "GC": "hf_GC",

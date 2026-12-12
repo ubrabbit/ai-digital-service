@@ -12,6 +12,7 @@ from ai_digital_service.archive import Archive
 from ai_digital_service.collector import Collector
 from ai_digital_service.factors import feature
 from ai_digital_service.forecast import periods
+from ai_digital_service.instruments import ASSETS
 from ai_digital_service.markets import market_series, parse_dxy, parse_quotes
 
 NOW = datetime(2026, 12, 13, tzinfo=timezone.utc)
@@ -37,6 +38,7 @@ class ArchiveTests(unittest.TestCase):
             "train_n": 252,
             "p_up": 0.6,
             "p_down": 0.4,
+            "move": {"expected_pct": 0.4},
         }
         self.client = TestClient(create_app({}, clock=lambda: NOW, archive=self.store))
 
@@ -99,12 +101,14 @@ class ArchiveTests(unittest.TestCase):
             return {d: 100 for dates in periods(asset, now) for d in dates}
 
         with patch("ai_digital_service.collector.history", side_effect=prices):
-            collector.collect_asset("gold", {})
+            collector.collect_prices("gold")
+            collector.publish_rolling("gold", {})
             week = collector.records["gold", "week"].copy()
             collector.records["gold", "day"]["polymarket"] = {"p_up": 0.7}
             now = datetime(2026, 12, 14, 22, 1, tzinfo=timezone.utc)
             collector = Collector(self.store, clock=lambda: now)
-            collector.collect_asset("gold", {})
+            collector.collect_prices("gold")
+            collector.publish_rolling("gold", {})
         self.assertEqual(collector.records["gold", "week"], week)
         old, new = reversed(self.store.forecasts("gold", "day"))
         self.assertEqual(old["result"]["actual_up"], 0.5)
@@ -153,10 +157,12 @@ class ArchiveTests(unittest.TestCase):
             ) as book,
             self.assertLogs("uvicorn.error", level="ERROR"),
         ):
-            collector.once()
-            collector.once()
-        self.assertEqual(len(collector.records), 4)
-        self.assertEqual(get.call_count, 2)
+            for _ in range(2):
+                for asset in ASSETS:
+                    collector.collect_prices(asset)
+                collector.collect_board()
+        self.assertEqual(len(collector.records), 2 * len(ASSETS))
+        self.assertEqual(get.call_count, len(ASSETS))
         self.assertEqual(book.call_count, 2)
         self.assertEqual(Collector(self.store).records, collector.records)
 
@@ -174,6 +180,7 @@ class ArchiveTests(unittest.TestCase):
             client = TestClient(create_app(archive=self.store, clock=lambda: now))
             rows = client.get("/v1/markets").json()["forecasts"]
             self.assertEqual(rows[0]["p_up"], self.item["p_up"])
+            self.assertEqual(rows[0]["move"], self.item["move"])
             self.assertEqual(rows[0]["asset"], "gold")
             self.assertEqual(rows[0]["matched"], 82)
             self.assertEqual(rows[0]["train_n"], 252)

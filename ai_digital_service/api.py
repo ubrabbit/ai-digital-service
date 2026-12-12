@@ -21,7 +21,8 @@ from starlette.routing import Route
 from .archive import Archive
 from .collector import Collector, Snapshot, current, utcnow
 from .factors import WINDOWS
-from .forecast import SOURCES
+from .instruments import ASSETS, HORIZONS, SLOTS
+from .sessions import SHANGHAI, slots
 
 BOARD_FIELDS = (
     "asset",
@@ -33,6 +34,7 @@ BOARD_FIELDS = (
     "expires_at",
     "p_up",
     "p_down",
+    "move",
     "matched",
     "train_n",
 )
@@ -85,13 +87,73 @@ def create_app(
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
+    def published(asset: str, now: datetime) -> dict:
+        try:
+            plan = slots(asset, now)
+        except ValueError:
+            return {
+                name: {
+                    "status": "calendar_unavailable",
+                    "asset": asset,
+                    "horizon": name,
+                }
+                for name in SLOTS
+            }
+        for name, slot in plan.items():
+            item = cache.get((asset, name))
+            if slot["status"] != "unavailable" or not current(item, now):
+                continue
+            if (
+                item["target"] != slot["target"]
+                or item["requested_date"] != slot["requested_date"]
+            ):
+                continue
+            if item["scheduled_at"] == slot["scheduled_at"]:
+                plan[name] = item
+            elif name in ("next_monday", "next_friday"):
+                # Keep the last genuine issue for this target while the next
+                # finalized bar is still in transit. Never relabel its cutoff.
+                plan[name] = {**item, "refresh_pending": True}
+        return plan
+
+    async def forecasts(request: Request) -> JSONResponse:
+        asset = request.path_params.get("asset")
+        if asset is not None and asset not in ASSETS:
+            return JSONResponse({"error": "unknown_forecast"}, 404)
+        now = clock()
+        meta = {
+            "timezone": SHANGHAI.key,
+            "server_time": now.astimezone(SHANGHAI).isoformat(),
+        }
+        assets = {
+            key: {**ASSETS[key]._asdict(), "forecasts": published(key, now)}
+            for key in ([asset] if asset else ASSETS)
+        }
+        body = (
+            {**meta, "asset": asset, **assets[asset]}
+            if asset
+            else {**meta, "assets": assets}
+        )
+        if not any(
+            slot["status"] == "ready"
+            for row in assets.values()
+            for slot in row["forecasts"].values()
+        ):
+            return JSONResponse(body, 503, headers={"Retry-After": "60"})
+        return JSONResponse(body)
+
     async def lookup(request: Request) -> JSONResponse:
         asset = request.path_params["asset"]
         horizon = request.path_params["horizon"]
-        if asset not in SOURCES or horizon not in WINDOWS:
+        if asset not in ASSETS or horizon not in HORIZONS:
             return JSONResponse({"error": "unknown_forecast"}, 404)
-        item = cache.get((asset, horizon))
         now = clock()
+        if horizon in SLOTS:
+            slot = published(asset, now)[horizon]
+            if slot["status"] in ("unavailable", "calendar_unavailable"):
+                return JSONResponse(slot, 503, headers={"Retry-After": "60"})
+            return JSONResponse(slot)
+        item = cache.get((asset, horizon))
         if not current(item, now):
             return JSONResponse(
                 {"error": "forecast_unavailable"}, 503, headers={"Retry-After": "60"}
@@ -107,7 +169,7 @@ def create_app(
 
     async def history(request: Request) -> JSONResponse:
         asset, horizon = request.path_params["asset"], request.path_params["horizon"]
-        if asset not in SOURCES or horizon not in WINDOWS:
+        if asset not in ASSETS or horizon not in HORIZONS:
             return JSONResponse({"error": "unknown_forecast"}, 404)
         items = (
             await asyncio.to_thread(archive.forecasts, asset, horizon)
@@ -148,8 +210,8 @@ def create_app(
         # Share one read with market dashboards. A live order book has a shorter lifetime.
         forecasts = [
             {key: item[key] for key in BOARD_FIELDS}
-            for item in cache.values()
-            if current(item, now)
+            for item in list(cache.values())
+            if item["horizon"] in WINDOWS and current(item, now)
         ]
         return JSONResponse({**board, "forecasts": forecasts})
 
@@ -158,6 +220,8 @@ def create_app(
 
     app = Starlette(
         routes=[
+            Route("/v1/forecast", forecasts),
+            Route("/v1/forecast/{asset}", forecasts),
             Route("/v1/forecast/{asset}/{horizon}", lookup),
             Route("/v1/history/{asset}/{horizon}", history),
             Route("/v1/factors/{horizon}", factors),

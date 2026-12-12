@@ -1,38 +1,22 @@
 """Calendar-aware forecasts from finalized daily observations."""
 
-from datetime import date, datetime, time
-from functools import lru_cache
+from datetime import date, datetime
 from itertools import pairwise
 from math import isfinite
 from statistics import fmean
-from zoneinfo import ZoneInfo
 
-import exchange_calendars as xc
+from .instruments import ASSETS, MODEL
+from .sessions import SHANGHAI, schedule
 
-NY = ZoneInfo("America/New_York")
-SOURCES = {"gold": "Sina XAU spot", "ndx": "FRED NASDAQ100"}
 TRAIN = 252
 TEST = 104
 LOOKBACK = 12
 HISTORY = TRAIN + TEST + LOOKBACK + 1
 
 
-@lru_cache(maxsize=4)
-def schedule(asset: str, year: int) -> dict[date, datetime]:
-    name = {"ndx": "XNAS", "gold": "CMES"}[asset]
-    calendar = xc.get_calendar(name)
-    sessions = calendar.schedule.loc[f"{year - 9}-01-01" : f"{year + 1}-02-01"]
-    return {
-        day.date(): close.to_pydatetime()
-        if asset == "ndx"
-        else datetime.combine(day.date(), time(17), NY)
-        for day, close in sessions["close"].items()
-    }
-
-
 def periods(asset: str, now: datetime) -> tuple[list[date], list[date]]:
     """Return complete session dates plus exactly one future target per horizon."""
-    closes = schedule(asset, now.astimezone(NY).year)
+    closes = schedule(asset, now.astimezone(SHANGHAI).year)
     week_ends = {}
     for d in closes:
         week_ends[d.isocalendar()[:2]] = d
@@ -44,67 +28,170 @@ def periods(asset: str, now: datetime) -> tuple[list[date], list[date]]:
     return through_target(list(closes)), through_target(list(week_ends.values()))
 
 
-def predict(values: list[float]) -> dict:
+def _estimate(outcomes: list[float], states: list, current: tuple) -> dict:
+    """Shrink the conditional distribution toward the same 252-session pool."""
+    state, scale = current
+    ranked = []
+    matched = 0
+    wins = prior_wins = positive = negative = positive_weight = negative_weight = 0.0
+    for r, (past, past_scale) in zip(outcomes, states, strict=True):
+        label = _label(r)
+        prior_wins += label
+        same = past == state
+        if same:
+            matched += 1
+            wins += label
+        weight = same + 40 / TRAIN
+        # Scale only the interval. Each historical volatility estimate ends
+        # at its own issue date, before its target return was observed.
+        adjusted = r * scale / past_scale if scale and past_scale else r
+        ranked.append((max(-100.0, adjusted), weight))
+        if r > 0:
+            positive += weight * r
+            positive_weight += weight
+        elif r < 0:
+            negative += weight * r
+            negative_weight += weight
+    base = (prior_wins + 1) / (TRAIN + 2)
+    total = matched + 40
+    p = (wins + 40 * base) / total
+    cumulative = 0.0
+    low = None
+    for high, weight in sorted(ranked):
+        cumulative += weight
+        if low is None and cumulative >= 0.1 * total:
+            low = high
+        if cumulative >= 0.9 * total:
+            break
+    return {
+        "p_up": round(p, 6),
+        "p_down": round(1 - round(p, 6), 6),
+        "matched": matched,
+        "base_up": round(base, 6),
+        "move": {
+            "expected_pct": round((positive + negative) / total, 6),
+            "up_avg_pct": round(positive / positive_weight, 6)
+            if positive_weight
+            else None,
+            "down_avg_pct": round(negative / negative_weight, 6)
+            if negative_weight
+            else None,
+            "p10_pct": round(low, 6),
+            "p90_pct": round(high, 6),
+        },
+    }
+
+
+def _label(r: float) -> float:
+    return 1.0 if r > 0 else 0.0 if r < 0 else 0.5
+
+
+def predict(values: list[float], *, lead: int = 1) -> dict:
     """Estimate direction conditional on the last move versus recent typical moves."""
-    if len(values) < HISTORY or any(not isfinite(x) or x <= 0 for x in values):
+    # At issue i, labels for the last lead-1 states are still unknown.
+    # The final lead-1 historical issues cannot be evaluated either.
+    gap = lead - 1
+    n_test = min(TEST, len(values) - LOOKBACK - 1 - TRAIN - 2 * gap)
+    if lead < 1 or n_test < 1 or any(not isfinite(x) or x <= 0 for x in values):
         raise ValueError("missing or invalid close history")
-    returns = [b / a - 1 for a, b in pairwise(values)]
-    # A tie has half credit, matching a 50/50 settlement.
-    labels = [1.0 if r > 0 else 0.0 if r < 0 else 0.5 for r in returns]
+    returns = [100 * (b / a - 1) for a, b in pairwise(values)]
     states = []
     for i in range(LOOKBACK - 1, len(returns)):
         scale = fmean(abs(r) for r in returns[i - LOOKBACK + 1 : i + 1])
         move = returns[i]
-        states.append((move > 0, abs(move) > scale))
+        states.append(((move > 0, abs(move) > scale), scale))
 
-    def estimate(i: int) -> tuple[float, float, int]:
-        # State j is known at close j. Its label is known only at close j+1.
-        outcomes = labels[LOOKBACK + i - TRAIN : LOOKBACK + i]
-        base = (sum(outcomes) + 1) / (TRAIN + 2)
-        similar = [
-            y for state, y in zip(states[i - TRAIN : i], outcomes) if state == states[i]
-        ]
-        return (sum(similar) + 40 * base) / (len(similar) + 40), base, len(similar)
+    def estimate(i: int) -> dict:
+        # The last training outcome is known at close i even for longer leads.
+        return _estimate(
+            returns[LOOKBACK + i - TRAIN : LOOKBACK + i],
+            states[i - TRAIN - gap : i - gap],
+            states[i],
+        )
 
-    model_loss, base_loss = [], []
-    for i in range(len(states) - 1 - TEST, len(states) - 1):
-        p, base, _ = estimate(i)
-        actual = labels[LOOKBACK + i]
-        model_loss.append((p - actual) ** 2)
-        base_loss.append((base - actual) ** 2)
-    p, base, n = estimate(len(states) - 1)
+    model_loss, base_loss, errors, sizes, covered = [], [], [], [], []
+    stop = len(states) - 1 - gap
+    for i in range(stop - n_test, stop):
+        sample = estimate(i)
+        change = returns[LOOKBACK + i + gap]
+        actual = _label(change)
+        model_loss.append((sample["p_up"] - actual) ** 2)
+        base_loss.append((sample["base_up"] - actual) ** 2)
+        move = sample["move"]
+        sizes.append(abs(change))
+        errors.append(abs(move["expected_pct"] - change))
+        covered.append(move["p10_pct"] <= round(change, 6) <= move["p90_pct"])
     return {
-        "model": "conditional-frequency-v1",
-        "p_up": round(p, 6),
-        "p_down": round(1 - p, 6),
-        "matched": n,
+        "model": MODEL,
         "train_n": TRAIN,
-        "base_up": round(base, 6),
+        **estimate(len(states) - 1),
         "evaluation": {
-            "n": TEST,
+            "n": n_test,
             "brier": round(fmean(model_loss), 6),
             "base_brier": round(fmean(base_loss), 6),
+            "mae_pct": round(fmean(errors), 6),
+            "zero_mae_pct": round(fmean(sizes), 6),
+            "coverage_80": round(fmean(covered), 6),
         },
     }
 
 
 def forecast(
-    asset: str, horizon: str, prices: dict[date, float], dates: list[date]
+    asset: str,
+    horizon: str,
+    prices: dict[date, float],
+    dates: list[date],
+    *,
+    lead: int = 1,
 ) -> dict:
     origin, target = dates[-2:]
     closes = schedule(asset, target.year)
+    history = dates[:-1]
+    if horizon == "week" and prices:
+        # Young indices can have fewer weekly observations. Never skip a gap.
+        first = min(prices)
+        history = [d for d in history if d >= first]
+    if len(history) < HISTORY + 2 * (lead - 1) and horizon != "week":
+        raise ValueError("incomplete daily history")
     try:
-        values = [prices[d] for d in dates[:-1]]
+        values = [prices[d] for d in history]
     except KeyError as error:
         raise ValueError(f"missing close for {error.args[0]}") from error
+    prediction = predict(values, lead=lead)
+    reference = values[-1] if lead == 1 else None
+    move = prediction["move"]
+    for name in ("expected", "p10", "p90"):
+        change = move[f"{name}_pct"] / 100
+        move[f"{name}_close"] = (
+            round(reference * (1 + change), 6) if reference else None
+        )
+    move["expected_change"] = (
+        round(reference * move["expected_pct"] / 100, 6) if reference else None
+    )
     return {
         "asset": asset,
-        "source": SOURCES[asset],
+        **ASSETS[asset]._asdict(),
         "horizon": horizon,
         "as_of": origin.isoformat(),
-        "reference_close": values[-1],
+        "reference_close": reference,
+        "as_of_price": values[-1],
         "target": target.isoformat(),
         "as_of_close": closes[origin].isoformat(),
         "expires_at": closes[target].isoformat(),
-        **predict(values),
+        **prediction,
+    }
+
+
+def timed_forecast(slot: dict, prices: dict[date, float]) -> dict:
+    """Predict just the target day's move, ending the input at the issue cutoff."""
+    asset = slot["asset"]
+    as_of = date.fromisoformat(slot["as_of"])
+    target = date.fromisoformat(slot["target"])
+    lead = slot["lead_sessions"]
+    history = [d for d in schedule(asset, target.year) if d <= as_of]
+    dates = history[-(HISTORY + 2 * (lead - 1)) :] + [target]
+    return {
+        **slot,
+        **forecast(asset, slot["horizon"], prices, dates, lead=lead),
+        "status": "ready",
     }

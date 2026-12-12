@@ -12,6 +12,9 @@ from digital_oracle.providers._series import Observation
 from digital_oracle.providers.fred import FredProvider
 from digital_oracle.providers.polymarket import PolymarketProvider
 
+from .instruments import ASSETS
+
+INDEX_URL = "https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketData.getKLineData"
 GOLD_URL = (
     "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/"
     "var%20xau=/GlobalFuturesService.getGlobalFuturesDailyKLine"
@@ -58,7 +61,10 @@ def parse_daily(
     _, marker, payload = text.strip().partition("var xau=(")
     if not marker or not payload.endswith(");"):
         raise ValueError("unexpected daily response")
-    rows = json.loads(payload[:-2])
+    return daily_rows(json.loads(payload[:-2]), date_key, close_key)
+
+
+def daily_rows(rows: list, date_key: str, close_key: str) -> tuple[Observation, ...]:
     if not isinstance(rows, list) or not 1 <= len(rows) <= 10000:
         raise ValueError("unexpected history size")
     result = []
@@ -72,17 +78,24 @@ def parse_daily(
 
 
 def history(asset: str) -> dict[date, float]:
-    if asset == "ndx":
+    if asset not in ASSETS:
+        raise ValueError("unknown asset")
+    instrument = ASSETS[asset]
+    if instrument.calendar == "XNAS":
         rows = (
             FredProvider(FeedClient())
-            .get_series("NASDAQ100", history_days=3650, allow_unlisted=True)
+            .get_series(instrument.symbol, history_days=3650, allow_unlisted=True)
             .observations
         )
-    elif asset == "gold":
-        client = UrllibJsonClient(timeout_seconds=8, retry_attempts=2)
-        rows = parse_daily(client.get_text(GOLD_URL, params={"symbol": "XAU"}))
     else:
-        raise ValueError("unknown asset")
+        client = UrllibJsonClient(timeout_seconds=8, retry_attempts=2)
+        params = {"symbol": instrument.symbol}
+        if instrument.calendar == "XSHG":
+            # Request enough daily bars for the weekly training and evaluation windows.
+            params.update(scale=240, ma="no", datalen=1970)
+            rows = daily_rows(client.get_json(INDEX_URL, params=params), "day", "close")
+        else:
+            rows = parse_daily(client.get_text(GOLD_URL, params=params))
     return {date.fromisoformat(row.date): row.value for row in rows}
 
 

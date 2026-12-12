@@ -1,4 +1,4 @@
-"""Single writer, short SQLite transactions and bounded public reads."""
+"""Short SQLite transactions, unique issues and bounded public reads."""
 
 import json
 import sqlite3
@@ -20,9 +20,9 @@ class Archive:
             db.executescript("""
                 PRAGMA journal_mode=WAL;
                 CREATE TABLE IF NOT EXISTS forecasts (
-                    asset TEXT, horizon TEXT, target TEXT, model TEXT,
+                    asset TEXT, horizon TEXT, issue TEXT, model TEXT,
                     payload TEXT NOT NULL, result TEXT,
-                    PRIMARY KEY(asset,horizon,target,model)
+                    PRIMARY KEY(asset,horizon,issue,model)
                 );
                 CREATE TABLE IF NOT EXISTS books (
                     observed_at TEXT PRIMARY KEY, payload TEXT NOT NULL
@@ -35,18 +35,30 @@ class Archive:
                 );
             """)
 
+            # Daily/weekly issues are keyed by target. Timed issues can share a
+            # target over a holiday, so their identity is the publication time.
+            if any(
+                row[1] == "target" for row in db.execute("PRAGMA table_info(forecasts)")
+            ):
+                db.execute("ALTER TABLE forecasts RENAME COLUMN target TO issue")
+
     def connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=2)
 
     def save_forecast(self, item: dict) -> dict:
-        key = tuple(item[name] for name in ("asset", "horizon", "target", "model"))
+        key = (
+            item["asset"],
+            item["horizon"],
+            item.get("scheduled_at", item["target"]),
+            item["model"],
+        )
         with closing(self.connect()) as db, db:
             db.execute(
                 "INSERT OR IGNORE INTO forecasts VALUES(?,?,?,?,?,NULL)",
                 (*key, encode(item)),
             )
             row = db.execute(
-                "SELECT payload FROM forecasts WHERE asset=? AND horizon=? AND target=? AND model=?",
+                "SELECT payload FROM forecasts WHERE asset=? AND horizon=? AND issue=? AND model=?",
                 key,
             ).fetchone()
             return json.loads(row[0])
@@ -57,7 +69,7 @@ class Archive:
                 (a, h): json.loads(payload)
                 for a, h, payload in db.execute(
                     """SELECT asset,horizon,payload FROM forecasts
-                   WHERE result IS NULL ORDER BY target,rowid"""
+                   WHERE result IS NULL ORDER BY issue,rowid"""
                 )
             }
 
@@ -77,14 +89,25 @@ class Archive:
                 ):
                     continue
                 base = item["reference_close"]
+                if base is None:
+                    base = prices.get(date.fromisoformat(item["comparison_date"]))
+                    if base is None or not isfinite(base) or base <= 0:
+                        continue
+                change = 100 * (price / base - 1)
                 actual = 1 if price > base else 0 if price < base else 0.5
                 result = {
                     "close": price,
+                    "reference_close": base,
+                    "change_pct": round(change, 6),
                     "actual_up": actual,
                     "settled_at": now.isoformat(),
                     "brier": round((item["p_up"] - actual) ** 2, 8),
                     "base_brier": round((item["base_up"] - actual) ** 2, 8),
                 }
+                if "move" in item:
+                    result["absolute_error_pct"] = round(
+                        abs(change - item["move"]["expected_pct"]), 6
+                    )
                 db.execute(
                     "UPDATE forecasts SET result=? WHERE rowid=? AND result IS NULL",
                     (encode(result), key),
@@ -99,7 +122,7 @@ class Archive:
                 }
                 for payload, result in db.execute(
                     """SELECT payload,result FROM forecasts WHERE asset=? AND horizon=?
-                   ORDER BY target DESC,rowid DESC LIMIT 104""",
+                   ORDER BY issue DESC,rowid DESC LIMIT 104""",
                     (asset, horizon),
                 )
             ]
