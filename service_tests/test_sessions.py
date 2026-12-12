@@ -26,6 +26,7 @@ class Sources(unittest.TestCase):
             ("sse", "sh000001"),
             ("chinext", "sz399006"),
             ("star50", "sh000688"),
+            ("dividend", "sh510880"),
         ):
             self.assertEqual(sources.history(asset), {date(2026, 12, 11): 12.35})
             params = read.call_args.kwargs["params"]
@@ -105,6 +106,47 @@ class Sessions(unittest.TestCase):
         self.assertEqual(monday["requested_date"], "2026-09-07")
         self.assertEqual(monday["target"], "2026-09-08")
         self.assertEqual(monday["comparison_date"], "2026-09-04")
+
+    def test_full_week_uses_weekly_closes_and_never_reads_in_progress_week(self):
+        from ai_digital_service.sessions import schedule
+
+        self.assertEqual(
+            self.plan("ndx", "2026-12-14 14:29:59")["next_week"]["status"],
+            "scheduled",
+        )
+        slot = self.plan("ndx", "2026-12-14 14:30")["next_week"]
+        self.assertEqual(slot["as_of"], "2026-12-11")
+        self.assertEqual(slot["comparison_date"], "2026-12-18")
+        self.assertEqual(slot["target"], "2026-12-24")
+        self.assertEqual(slot["lead_weeks"], 2)
+        now = local("2026-12-14 14:30")
+        calendar = schedule("ndx", 2026)
+        closes = {}
+        for d in calendar:
+            closes[d.isocalendar()[:2]] = d
+        past = [d for d in closes.values() if calendar[d] <= now]
+        data = {d: 100 + (i % 9) for i, d in enumerate(past)}
+        record = forecast.timed_forecast(slot, data)
+        expected = forecast.predict(list(data.values())[-371:], lead=2)
+        self.assertEqual(
+            record["move"]["expected_pct"], expected["move"]["expected_pct"]
+        )
+        self.assertEqual(record["p_up"], expected["p_up"])
+        self.assertIsNone(record["reference_close"])
+        data[date(2026, 12, 18)] = 999
+        self.assertEqual(forecast.timed_forecast(slot, data), record)
+
+    def test_completed_week_and_full_week_holiday(self):
+        for asset in ("sse", "dividend"):
+            weekend = self.plan(asset, "2026-12-13 14:30")["next_week"]
+            self.assertEqual(weekend["as_of"], "2026-12-11")
+            self.assertEqual(weekend["lead_weeks"], 1)
+            self.assertEqual(weekend["comparison_date"], "2026-12-11")
+            self.assertEqual(weekend["target"], "2026-12-18")
+            holiday = self.plan(asset, "2026-02-11 14:30")["next_week"]
+            self.assertEqual(holiday["comparison_date"], "2026-02-13")
+            self.assertEqual(holiday["target"], "2026-02-27")
+            self.assertEqual(holiday["lead_weeks"], 2)
 
     def test_weekend_and_week_rollover(self):
         sun = self.plan("gold", "2026-12-13 23:59:59")

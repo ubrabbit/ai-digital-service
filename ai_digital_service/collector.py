@@ -12,6 +12,7 @@ from .factors import FRED_SERIES, WINDOWS, features, fred_series
 from .forecast import forecast, periods, timed_forecast
 from .instruments import ASSETS, MODEL
 from .markets import INSTRUMENTS, daily, market_series, quotes
+from .risk import daily_emotions, risk_context
 from .sessions import NY, next_boundary, slots
 from .sources import FeedClient, history, market_book
 
@@ -42,6 +43,7 @@ class Collector:
         self.board: dict = {}
         self.series: dict = {}
         self.updated: dict[str, datetime] = {}
+        self.risk_inputs: dict[str, tuple[datetime, dict]] = {}
 
     def update(self, name: str, fetch: Callable, minutes: int) -> None:
         now = self.clock()
@@ -55,8 +57,25 @@ class Collector:
                 raise ValueError("empty daily history")
             self.series[name] = prices
             self.updated[name] = now
+            if name in ("VIXCLS", "emotion"):
+                self.risk_inputs[name] = (self.clock(), prices)
         except Exception:
             LOG.exception("Cannot refresh %s", name)
+
+    def collect_risk(self) -> None:
+        self.update("VIXCLS", fred_series, 60)
+        self.update("emotion", lambda _: daily_emotions(), 10)
+
+    def persist(self, item: dict, published: datetime) -> None:
+        item["generated_at"] = published.isoformat()
+        if not current(item, published):
+            return
+        cutoff = datetime.fromisoformat(item.get("scheduled_at", item["generated_at"]))
+        item["risk"].update(
+            risk_context(item["asset"], cutoff, published, self.risk_inputs)
+        )
+        key = item["asset"], item["horizon"]
+        self.records[key] = self.archive.save_forecast(item)
 
     def collect_markets(self) -> None:
         now = self.clock().astimezone(NY)
@@ -132,12 +151,8 @@ class Collector:
             except ValueError as error:
                 LOG.warning("%s %s unavailable: %s", asset, horizon, error)
                 continue
-            published = self.clock()
-            record["generated_at"] = published.isoformat()
-            if not current(record, published):
-                continue
             record["factors"] = features(series, dates[-2], horizon)
-            self.records[asset, horizon] = self.archive.save_forecast(record)
+            self.persist(record, self.clock())
 
     def publish(self) -> None:
         """Issue due calls from finalized data, with no dependency on live I/O."""
@@ -162,10 +177,7 @@ class Collector:
                     continue
                 try:
                     item = timed_forecast(slot, prices)
-                    published = self.clock()
-                    item["generated_at"] = published.isoformat()
-                    if current(item, published):
-                        self.records[key] = self.archive.save_forecast(item)
+                    self.persist(item, self.clock())
                 except ValueError as error:
                     LOG.warning("Cannot publish %s %s: %s", asset, name, error)
 
@@ -201,6 +213,7 @@ class Collector:
 
         async def refresh() -> None:
             while True:
+                await asyncio.to_thread(self.collect_risk)
                 for asset in ASSETS:
                     try:
                         await asyncio.to_thread(self.collect_prices, asset)

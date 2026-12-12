@@ -35,6 +35,7 @@ BOARD_FIELDS = (
     "p_up",
     "p_down",
     "move",
+    "risk",
     "matched",
     "train_n",
 )

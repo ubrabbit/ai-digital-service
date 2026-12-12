@@ -14,18 +14,23 @@ LOOKBACK = 12
 HISTORY = TRAIN + TEST + LOOKBACK + 1
 
 
+def weekly_dates(days: list[date]) -> list[date]:
+    week_ends = {}
+    for d in days:
+        week_ends[d.isocalendar()[:2]] = d
+    return list(week_ends.values())
+
+
 def periods(asset: str, now: datetime) -> tuple[list[date], list[date]]:
     """Return complete session dates plus exactly one future target per horizon."""
     closes = schedule(asset, now.astimezone(SHANGHAI).year)
-    week_ends = {}
-    for d in closes:
-        week_ends[d.isocalendar()[:2]] = d
 
     def through_target(days: list[date]) -> list[date]:
         index = next(i for i, d in enumerate(days) if closes[d] > now)
         return days[index - HISTORY : index + 1]
 
-    return through_target(list(closes)), through_target(list(week_ends.values()))
+    days = list(closes)
+    return through_target(days), through_target(weekly_dates(days))
 
 
 def _estimate(outcomes: list[float], states: list, current: tuple) -> dict:
@@ -55,6 +60,7 @@ def _estimate(outcomes: list[float], states: list, current: tuple) -> dict:
     base = (prior_wins + 1) / (TRAIN + 2)
     total = matched + 40
     p = (wins + 40 * base) / total
+    large_moves = sum(w for change, w in ranked if abs(change) >= 2)
     cumulative = 0.0
     low = None
     for high, weight in sorted(ranked):
@@ -68,6 +74,7 @@ def _estimate(outcomes: list[float], states: list, current: tuple) -> dict:
         "p_down": round(1 - round(p, 6), 6),
         "matched": matched,
         "base_up": round(base, 6),
+        "risk": {"probability_abs_move_ge_2pct": round(large_moves / total, 6)},
         "move": {
             "expected_pct": round((positive + negative) / total, 6),
             "up_avg_pct": round(positive / positive_weight, 6)
@@ -147,11 +154,11 @@ def forecast(
     origin, target = dates[-2:]
     closes = schedule(asset, target.year)
     history = dates[:-1]
-    if horizon == "week" and prices:
+    if horizon in ("week", "next_week") and prices:
         # Young indices can have fewer weekly observations. Never skip a gap.
         first = min(prices)
         history = [d for d in history if d >= first]
-    if len(history) < HISTORY + 2 * (lead - 1) and horizon != "week":
+    elif len(history) < HISTORY + 2 * (lead - 1):
         raise ValueError("incomplete daily history")
     try:
         values = [prices[d] for d in history]
@@ -183,12 +190,16 @@ def forecast(
 
 
 def timed_forecast(slot: dict, prices: dict[date, float]) -> dict:
-    """Predict just the target day's move, ending the input at the issue cutoff."""
+    """Predict a single target session or a whole week from closed bars only."""
     asset = slot["asset"]
     as_of = date.fromisoformat(slot["as_of"])
     target = date.fromisoformat(slot["target"])
-    lead = slot["lead_sessions"]
     history = [d for d in schedule(asset, target.year) if d <= as_of]
+    if slot["horizon"] == "next_week":
+        history = weekly_dates(history)
+        lead = slot["lead_weeks"]
+    else:
+        lead = slot["lead_sessions"]
     dates = history[-(HISTORY + 2 * (lead - 1)) :] + [target]
     return {
         **slot,

@@ -106,6 +106,7 @@ def slots(asset: str, now: datetime) -> dict[str, dict]:
         ),
         "next_monday": (monday, first, weekly),
         "next_friday": (friday, last, weekly),
+        "next_week": (friday, last, datetime.combine(today, AFTERNOON, SHANGHAI)),
     }
     result = {}
     for name, (requested, target, issue) in targets.items():
@@ -123,12 +124,19 @@ def slots(asset: str, now: datetime) -> dict[str, dict]:
             slot["status"] = "closed" if name == "today" else "calendar_unavailable"
             continue
         idx = bisect_left(days, target)
-        prior = idx - 1
-        while closes[days[prior]] > issue:
-            prior -= 1
+        comparison = i - 1 if name == "next_week" else idx - 1
+        prior = comparison
+        if name == "next_week":
+            # The current week's close can still be unknown at 14:30 on Friday.
+            if closes[days[comparison]] > issue:
+                prior = bisect_left(days, monday - 7 * DAY) - 1
+            slot["lead_weeks"] = 1 if prior == comparison else 2
+        else:
+            while closes[days[prior]] > issue:
+                prior -= 1
         slot.update(
             as_of=days[prior].isoformat(),
-            comparison_date=days[idx - 1].isoformat(),
+            comparison_date=days[comparison].isoformat(),
             lead_sessions=idx - prior,
             expires_at=closes[target].isoformat(),
             status="scheduled"

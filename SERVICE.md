@@ -2,13 +2,14 @@
 
 ## 外部 Skill 接入
 
-免登录 HTTPS GET。一次取回全部标的，单个标的也可只取四个时段或指定时段。不附带 API Key、Cookie、请求体和查询参数。[外部 Skill](skills/digital-forecast/SKILL.md) 可独立使用。
+免登录 HTTPS GET。可批量取回全部标的，也可只取单个标的或指定时段。不附带 API Key、Cookie、请求体和查询参数。[外部 Skill](skills/digital-forecast/SKILL.md) 可独立使用。
 
 ```sh
 base=https://ubrabbit.online/futu/public/digital/v1
 curl -fsS --max-time 8 "$base/forecast"
 curl -fsS --max-time 8 "$base/forecast/gold"
 curl -fsS --max-time 8 "$base/forecast/ndx/tomorrow"
+curl -fsS --max-time 8 "$base/forecast/dividend/next_week"
 curl -fsS --max-time 8 "$base/forecast/star50/next_friday"
 ```
 
@@ -28,10 +29,11 @@ curl -fsS --max-time 8 "$base/forecast" | jq '
 | `sse` | 上证综指 | 新浪 sh000001 | 沪深交易日，北京 15:00 |
 | `chinext` | 创业板指 | 新浪 sz399006 | 沪深交易日，北京 15:00 |
 | `star50` | 科创 50 | 新浪 sh000688 | 沪深交易日，北京 15:00 |
+| `dividend` | 红利 ETF | 新浪 sh510880，人民币收盘价 | 沪深交易日，北京 15:00 |
 
 现货金银没有统一交易所收盘价。CMES 是交易日近似，特殊休市与供应商划日可能有差异。沪深市场使用 XSHG，按[上交所](https://www.sse.com.cn/disclosure/dealinstruc/closed/list/)和[深交所](https://www.szse.cn/disclosure/notice/t20260206_618970.html)休市安排核对。日历库只覆盖至 2026 年时，2027 年按[国务院办公厅放假安排](https://www.gov.cn/zhengce/content/202611/content_7085101.htm)剔除节假日与周末，显式标注 `calendar_provisional=true`。日历范围外不猜测。标的白名单在 [instruments.py](ai_digital_service/instruments.py)，新增同源标的时在这里配置，批量查询自动列出。
 
-## 四个定时预测
+## 定时预测
 
 按北京时间（`Asia/Shanghai`）确定今天和下周。目标日期是标的所在市场的交易日标签。例如北京时间周一早上预测纳指周一美股收盘，结果在北京时间周二凌晨才能结算。
 
@@ -41,13 +43,15 @@ curl -fsS --max-time 8 "$base/forecast" | jq '
 | `tomorrow` | 14:30 预测次日 | 顺延至下一交易日。周五、周六、周日可分别发布对同一周一的预测 |
 | `next_monday` | 始终列出下周一 | 取下周首个交易日 |
 | `next_friday` | 始终列出下周五 | 取下周最后一个交易日 |
+| `next_week` | 14:30 预测下一整交易周 | 以本周最后交易日收盘为基准，整周休市时跳至下一有交易的周 |
 
-周一零点切换到新的一周。整周休市时，两项周目标一起顺延到下一个有交易的周。每个标的完成一根新日线后更新两个周目标。日线尚未到齐时，同一目标保留上次真实预测并标注 `refresh_pending=true`。不会把上周的目标当成本周的新目标。
+周一零点切换到新的一周。下周整周休市时，三个周目标都顺延到下一有交易的周。每个标的完成一根新日线后更新下周一和下周五的单日预测。日线尚未到齐时，同一目标保留上次真实预测并标注 `refresh_pending=true`。
 
-- `requested_date` 是原定日期，`target` 是实际目标日。四项都预测目标日相对前一交易日 `comparison_date` 的**单日**涨跌，不累计中间几天的变化。
+- `requested_date` 是原定日期，`target` 是实际目标日。`today`、`tomorrow`、`next_monday`、`next_friday` 预测相对前一交易日 `comparison_date` 的**单日**涨跌。
+- `next_week` 比较相邻两个有交易的 ISO 周的最后收盘。只输入已收盘的周线。本周尚未结束时，`as_of` 是上一完整交易周的最后交易日，`lead_weeks=2`，基准价待本周结束后才可结算。本周已收盘时 `lead_weeks=1`。例如 2026 年 12 月 14 日的纳指整周预测比较 12 月 24 日和 18 日，周五单日预测比较 24 日和 23 日。
 - `scheduled_at` 为计划时刻，`generated_at` 为实际生成时刻，`expires_at` 为目标收盘。启动延迟时只处理仍有效的时段，按计划时刻截取日线，并记录实际生成时间。北京时间跨日后，今天和明天的入口切换日期，之前的发布可查历史。
 - 仅使用 `status=ready` 且在有效期内的结果。其余状态为 `scheduled` 待发布时间、`closed` 休市、`expired` 已收盘、`unavailable` 数据未齐和 `calendar_unavailable` 日历不足。批量响应含 `server_time` 和 `timezone`。缺失时保留时段和状态，不补 50% 或零涨跌。单项数据不可用或整批无可用结果时返回 503。
-- `as_of` 是最后可用的完整交易日，`as_of_price` 是当日收盘价。`lead_sessions` 是从这根日线到目标日相隔的交易日数。比如周一 14:30 预测周二，输入截至上周五，预测周二相对周一收盘的涨跌。周一当日的未收盘价格不进入模型。
+- `as_of` 是模型最后一根完整日线或周线的收盘日，`as_of_price` 是该日收盘价。`lead_sessions` 是从该日到目标日相隔的交易日数。比如周一 14:30 预测周二，输入截至上周五，预测周二相对周一收盘的涨跌。周一当日的未收盘价格不进入模型。
 
 ## 概率与幅度
 
@@ -65,14 +69,22 @@ curl -fsS --max-time 8 "$base/forecast" | jq '
 
 `evaluation` 是最多 104 期的逐期向前验证，仅用各时点已知的目标结果。周线较短的标的按实际可用期数显示 `n`。`brier` 与滚动基准 `base_brier` 比较概率误差，`mae_pct` 与始终预测零涨跌的 `zero_mae_pct` 比较平均绝对误差（百分点），均为越小越好。`coverage_80` 是该区间的历史覆盖率。数据可能事后修订，回测不代表未来表现，未模拟交易收益。
 
+## 风险与回放
+
+从 `conditional-frequency-v3` 起，每个发布批次在 SQLite 的 `forecasts.payload` 中冻结 `risk`。定时预测只用截至 `scheduled_at` 已采集的风险数据，滚动预测以 `generated_at` 为界。方向概率和金额独立于风险提示。旧记录不回填，结算只更新 `result`。对外历史查询有条数限制，完整历史保留在数据目录的 `archive.sqlite3`。回测按实际 `generated_at` 筛选，不能用后来的观测替换当时缺失的值。
+
+- `probability_abs_move_ge_2pct` 是在预测区间采用的同一加权、波动调整后的分布中，目标期收盘涨跌绝对值至少 2% 的概率。按目标期计算，整周对应整周涨跌。结算记录包括实际事件 `abs_move_ge_2pct` 和该概率的 `abs_move_brier`。
+- `emotion_level` 为 Futu 已收盘日线的 −5 到 +5 档，`emotion_change` 表示相对前一交易日的档位差。`emotion_trend` 的 `recovering` 表示先前恐慌且档位回升，`worsening` 表示当前处于恐慌且档位下降。保留 ETF 代码、行情日、写入和采集时刻。金、纳指、创业板、科创 50、红利分别使用 518880、513100、159915、588000、510880。境内 ETF 和海外标的有交易时间、汇率和溢价差异。白银和上证综指缺少匹配的 ETF 情绪源，相关字段为空。
+- `vix` 记录日频 VIX 的日期、数值、5 期趋势、加速度和观测时间。情绪 ≤ −2 或 VIX > 25 时 `volatility_risk=high`，风险提示按本服务阈值划分。缺失观测用 null，无可用输入时为 `unknown`。这些阈值没有经过收益优化。
+
 ## 其他查询与归档
 
 所有路径以公网 `/futu/public/digital` 或本地服务根地址为前缀。历史列表从新到旧。
 
 | 路径 | 内容 |
 | --- | --- |
-| `/v1/forecast/{asset}/day`、`/v1/forecast/{asset}/week` | 滚动日线和周线。分别从最近完整交易日或交易周收盘预测下一期，周线按 ISO 周最后交易日。与四项定时预测分别归档 |
-| `/v1/history/{asset}/{horizon}` | 最近 104 条真实发布，支持四项定时预测与 day、week，`result` 空表示尚未结算 |
+| `/v1/forecast/{asset}/day`、`/v1/forecast/{asset}/week` | 滚动日线和周线。分别从最近完整交易日或交易周收盘预测下一期，周线按 ISO 周最后交易日。与定时预测分别归档 |
+| `/v1/history/{asset}/{horizon}` | 最近 104 条真实发布，支持五项定时预测与 day、week，`result` 空表示尚未结算 |
 | `/v1/factors/{horizon}` | 最近 104 条 day 或 week 跨市场因子快照 |
 | `/v1/orderbook/gold/day` | 最近 288 条黄金日盘实采，含未通过质量检查的盘口 |
 | `/v1/orderbook/gold/day/{target}` | 指定目标日的最近 288 条采样，日期格式为 YYYY-MM-DD |
@@ -108,6 +120,8 @@ curl http://127.0.0.1:8765/v1/forecast/ndx/week
 容器部署使用 `deploy/compose.yaml`，将外部网络名、镜像仓库、版本和数据目录分别设置为 `DIGITAL_NETWORK`、`REGISTRY_ENDPOINT`、`IMAGE_TAG`、`DATA_DIR`。数据目录须允许 UID 10001 写入。服务仅在容器网络监听。可通过 `DIGITAL_FEED_PROXY` 指定 FRED、Polymarket 和新浪批量报价的 SOCKS5 代理，使用 `socks5h://` 让代理端解析域名。新浪日线直接采集。查询参数无法改变采集地址。
 
 ## Futu 策略侧
+
+ST00005 在 Futu 内网采集同一天 14:30 的 `tomorrow` 与 `next_week`。已有仓位仍须先满足原有定投或恐慌修复条件，两个 `p_up` 都严格大于 0.5 才能加仓。首仓、清仓后重开、卖出及各档名义金额不变。Futu 按实际首次收到时间归档，策略与回测仅读 MongoDB，缺失或过期时不加仓。
 
 策略进程可在同一仓库用 `python -m pip install .` 安装无第三方依赖的客户端。每批决策前读取一次，使用可信的服务地址。下例中的时间为策略决策时刻。
 

@@ -48,7 +48,7 @@ class Publication(unittest.TestCase):
                 self.collector.publish_rolling(asset, {})
         self.collector.publish()
 
-    def test_public_four_slots_six_symbols_no_io_and_fixed_paths(self):
+    def test_public_slots_and_symbols_no_io_and_fixed_paths(self):
         self.collect(*ASSETS)
         with patch("ai_digital_service.collector.history") as fetch:
             r = self.client.get("/v1/forecast")
@@ -56,13 +56,18 @@ class Publication(unittest.TestCase):
             self.assertEqual(r.json()["timezone"], "Asia/Shanghai")
             assets = r.json()["assets"]
             self.assertEqual(
-                set(assets), {"gold", "silver", "ndx", "sse", "chinext", "star50"}
+                set(assets),
+                {"gold", "silver", "ndx", "sse", "chinext", "star50", "dividend"},
             )
             for key, asset in assets.items():
                 self.assertEqual(asset["symbol"], ASSETS[key].symbol)
                 self.assertEqual(
                     asset["unit"],
-                    "USD/troy_oz" if key in ("gold", "silver") else "points",
+                    "USD/troy_oz"
+                    if key in ("gold", "silver")
+                    else "CNY"
+                    if key == "dividend"
+                    else "points",
                 )
                 slots = asset["forecasts"]
                 self.assertEqual(tuple(slots), SLOTS)
@@ -259,6 +264,7 @@ class Timer(unittest.IsolatedAsyncioTestCase):
             start = loop.time() + 0.15
             c.clock = lambda: deadline + timedelta(seconds=loop.time() - start)
             with (
+                patch.object(c, "collect_risk"),
                 patch.object(c, "collect_board", side_effect=slow),
                 patch("ai_digital_service.collector.history", side_effect=prices),
             ):
@@ -279,3 +285,5 @@ class Timer(unittest.IsolatedAsyncioTestCase):
                     released.set()
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
+                    # Cancelling to_thread does not stop an in-flight SQLite write.
+                    await loop.shutdown_default_executor()

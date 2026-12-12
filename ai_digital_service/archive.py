@@ -108,6 +108,12 @@ class Archive:
                     result["absolute_error_pct"] = round(
                         abs(change - item["move"]["expected_pct"]), 6
                     )
+                if "risk" in item:
+                    event = abs(change) >= 2
+                    result["abs_move_ge_2pct"] = event
+                    result["abs_move_brier"] = round(
+                        (item["risk"]["probability_abs_move_ge_2pct"] - event) ** 2, 8
+                    )
                 db.execute(
                     "UPDATE forecasts SET result=? WHERE rowid=? AND result IS NULL",
                     (encode(result), key),

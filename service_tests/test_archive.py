@@ -167,7 +167,10 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(Collector(self.store).records, collector.records)
 
     def test_market_board_projects_only_live_probabilities(self):
-        self.store.save_forecast(self.item)
+        risk = {"probability_abs_move_ge_2pct": 0.13, "volatility_risk": "high"}
+        self.store.save_forecast(
+            {**self.item, "model": "conditional-frequency-v3", "risk": risk}
+        )
         with patch("ai_digital_service.api.Collector", autospec=True) as factory:
             collector = factory.return_value
             collector.records = self.store.latest()
@@ -181,6 +184,7 @@ class ArchiveTests(unittest.TestCase):
             rows = client.get("/v1/markets").json()["forecasts"]
             self.assertEqual(rows[0]["p_up"], self.item["p_up"])
             self.assertEqual(rows[0]["move"], self.item["move"])
+            self.assertEqual(rows[0]["risk"], risk)
             self.assertEqual(rows[0]["asset"], "gold")
             self.assertEqual(rows[0]["matched"], 82)
             self.assertEqual(rows[0]["train_n"], 252)
