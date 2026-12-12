@@ -1,4 +1,4 @@
-[English](README.md) | **中文**
+[English](README.md) | **中文** · [AI Digital Service](SERVICE.md)
 
 <p align="center">
   <a href="https://oracle.komako.me">
@@ -17,6 +17,10 @@
 [![Works with](https://img.shields.io/badge/适用于-Claude%20Code%20%7C%20Cursor%20%7C%20Codex%20%7C%20OpenClaw%20%7C%20Gemini%20CLI-8A2BE2.svg)](#安装)
 
 [在线提问](https://oracle.komako.me/) · [看一份美国衰退概率的示例报告](#输出示例)
+
+## AI Digital Service
+
+本分支提供现货黄金与纳斯达克 100 的日线、周线涨跌概率。安装、匿名查询、Futu 因子接入和回测口径见[微服务指南](SERVICE.md)。下方是上游 Digital Oracle 的原有功能。
 
 > Polymarket 和 Kalshi 给美国明年衰退开出了多高的赔率？两个合约对衰退的定义一样吗？过去 30 天赔率怎么变，信用利差也在走高吗？
 

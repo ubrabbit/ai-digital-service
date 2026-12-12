@@ -742,7 +742,8 @@ class PackagingTests(unittest.TestCase):
         # The core promise of the docs: nothing third-party unless you ask for it.
         self.assertEqual(project.get("dependencies", []), [])
         extras = project["optional-dependencies"]
-        self.assertEqual(set(extras), {"yfinance"})
+        self.assertEqual(set(extras), {"yfinance", "service", "service-test"})
+        self.assertEqual(project["scripts"]["ai-digital-service"], "ai_digital_service.api:main")
         self.assertTrue(any(req.startswith("yfinance") for req in extras["yfinance"]))
         self.assertEqual(project["requires-python"], ">=3.10")
 

@@ -1,4 +1,4 @@
-**English** | [中文](README.zh-CN.md)
+**English** | [中文](README.zh-CN.md) · [AI Digital Service](SERVICE.md)
 
 <p align="center">
   <a href="https://oracle.komako.me">
@@ -17,6 +17,12 @@
 [![Works with](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Cursor%20%7C%20Codex%20%7C%20OpenClaw%20%7C%20Gemini%20CLI-8A2BE2.svg)](#install)
 
 **Try it** · [Ask a question in your browser](https://oracle.komako.me/) · [Read a sample recession report](#example-output)
+
+## AI Digital Service
+
+This fork adds a read-only forecasting service for spot gold and the Nasdaq-100.
+See the [service guide](SERVICE.md) for setup, forecast horizons, the Futu
+factor client, evaluation and rate limits. The upstream library follows below.
 
 > What odds do Polymarket and Kalshi give a US recession next year? Do their contracts define a recession the same way? Show how the odds moved in the past 30 days and compare them with credit spreads.
 
