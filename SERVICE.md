@@ -41,7 +41,7 @@ curl http://127.0.0.1:8765/v1/forecast/ndx/week
 | `/v1/factors/{horizon}` | 最近 104 条跨市场因子快照，新增来源或日期推进时归档 |
 | `/v1/orderbook/gold/day` | 最近 288 条黄金日盘采样，包括未通过质量检查的盘口 |
 | `/v1/orderbook/gold/day/{target}` | 指定目标日最近 288 条采样，日期格式为 YYYY-MM-DD |
-| `/v1/markets` | 七个品种的报价与最近 300 个日线点，按日期升序，缺失品种列在 `missing` |
+| `/v1/markets` | 七个品种的报价与最近 300 个日线点，按日期升序，缺失品种列在 `missing`，`forecasts` 只含查询时有效的日、周模型摘要，含同类样本数 `matched` 和训练样本总数 `train_n`。下游须按各自的 `expires_at` 失效 |
 
 **预测与结算**。首次生成时固定 `reference_close`、模型版本、目标期、因子和概率。重启会读回尚未过期的预测。目标日结束并取得对应收盘价后记录 `close`、`actual_up`、`settled_at`、`brier` 与 `base_brier`。不补造停机期间错过的预测。历史接口中的结果只用于事后评估。
 

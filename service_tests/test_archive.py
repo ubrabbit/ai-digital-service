@@ -33,6 +33,8 @@ class ArchiveTests(unittest.TestCase):
             "expires_at": "2026-12-14T22:00:00+00:00",
             "model": "conditional-frequency-v1",
             "base_up": 0.5,
+            "matched": 82,
+            "train_n": 252,
             "p_up": 0.6,
             "p_down": 0.4,
         }
@@ -157,6 +159,31 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(get.call_count, 2)
         self.assertEqual(book.call_count, 2)
         self.assertEqual(Collector(self.store).records, collector.records)
+
+    def test_market_board_projects_only_live_probabilities(self):
+        self.store.save_forecast(self.item)
+        with patch("ai_digital_service.api.Collector", autospec=True) as factory:
+            collector = factory.return_value
+            collector.records = self.store.latest()
+            collector.board = {
+                "observed_at": NOW.isoformat(),
+                "markets": {"GC": {}},
+                "missing": [],
+            }
+            now = NOW
+            client = TestClient(create_app(archive=self.store, clock=lambda: now))
+            rows = client.get("/v1/markets").json()["forecasts"]
+            self.assertEqual(rows[0]["p_up"], self.item["p_up"])
+            self.assertEqual(rows[0]["asset"], "gold")
+            self.assertEqual(rows[0]["matched"], 82)
+            self.assertEqual(rows[0]["train_n"], 252)
+            self.assertNotIn("polymarket", rows[0])
+            self.assertNotIn("factors", rows[0])
+            now = datetime.fromisoformat(self.item["expires_at"])
+            collector.board["observed_at"] = now.isoformat()
+            self.assertEqual(client.get("/v1/markets").json()["forecasts"], [])
+            now += timedelta(minutes=16)
+            self.assertEqual(client.get("/v1/markets").status_code, 503)
 
     def test_series_and_intraday_session(self):
         text = 'var dxy=("2026-12-10,1,2,3,105.67,|2026-12-11,2,3,4,105.49");'

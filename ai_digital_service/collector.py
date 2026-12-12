@@ -53,17 +53,11 @@ class Collector:
             LOG.exception("Cannot refresh %s", name)
 
     def collect_markets(self) -> None:
+        now = self.clock().astimezone(NY)
+        close = now.replace(hour=17, minute=0, second=0, microsecond=0)
+        dxy_rolled = self.updated.get("DINIW", now) < close <= now
         for symbol in INSTRUMENTS:
-            minutes = 30
-            if symbol == "DINIW" and symbol in self.updated:
-                now = self.clock().astimezone(NY)
-                if (
-                    self.updated[symbol]
-                    < now.replace(hour=17, minute=0, second=0, microsecond=0)
-                    <= now
-                ):
-                    minutes = 0
-            self.update(symbol, daily, minutes)
+            self.update(symbol, daily, 0 if symbol == "DINIW" and dxy_rolled else 30)
         try:
             latest = quotes()
         except Exception:

@@ -23,6 +23,20 @@ from .collector import Collector, Snapshot, current, utcnow
 from .factors import WINDOWS
 from .forecast import SOURCES
 
+BOARD_FIELDS = (
+    "asset",
+    "horizon",
+    "target",
+    "as_of",
+    "reference_close",
+    "generated_at",
+    "expires_at",
+    "p_up",
+    "p_down",
+    "matched",
+    "train_n",
+)
+
 
 class RateLimit:
     """At most 600 retained hits across all peers. Called on one event loop."""
@@ -124,13 +138,20 @@ def create_app(
 
     async def markets(request: Request) -> JSONResponse:
         board = collector.board if collector else {}
-        if not board.get("markets") or clock() - datetime.fromisoformat(
+        now = clock()
+        if not board.get("markets") or now - datetime.fromisoformat(
             board["observed_at"]
         ) > timedelta(minutes=15):
             return JSONResponse(
                 {"error": "markets_unavailable"}, 503, headers={"Retry-After": "60"}
             )
-        return JSONResponse(board)
+        # Share one read with market dashboards. A live order book has a shorter lifetime.
+        forecasts = [
+            {key: item[key] for key in BOARD_FIELDS}
+            for item in cache.values()
+            if current(item, now)
+        ]
+        return JSONResponse({**board, "forecasts": forecasts})
 
     async def health(request: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
