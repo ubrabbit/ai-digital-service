@@ -1,8 +1,11 @@
 """Only scheduled collection can reach these fixed upstreams."""
 
 import json
+import os
 from datetime import date, datetime, timezone
 from math import isfinite
+
+import httpx
 
 from digital_oracle.http import UrllibJsonClient
 from digital_oracle.providers._series import Observation
@@ -29,6 +32,24 @@ MONTHS = [
 ]
 
 
+class FeedClient:
+    """FRED and Polymarket share the service egress. Sina stays local."""
+
+    def get_text(self, url: str, *, params=None) -> str:
+        response = httpx.get(
+            url,
+            params=params,
+            proxy=os.getenv("DIGITAL_FEED_PROXY") or None,
+            trust_env=False,
+            timeout=20,
+        )
+        response.raise_for_status()
+        return response.text
+
+    def get_json(self, url: str, *, params=None):
+        return json.loads(self.get_text(url, params=params))
+
+
 def parse_daily(
     text: str, date_key: str = "date", close_key: str = "close"
 ) -> tuple[Observation, ...]:
@@ -50,14 +71,14 @@ def parse_daily(
 
 
 def history(asset: str) -> dict[date, float]:
-    client = UrllibJsonClient(timeout_seconds=8, retry_attempts=2)
     if asset == "ndx":
         rows = (
-            FredProvider(client)
+            FredProvider(FeedClient())
             .get_series("NASDAQ100", history_days=3650, allow_unlisted=True)
             .observations
         )
     elif asset == "gold":
+        client = UrllibJsonClient(timeout_seconds=8, retry_attempts=2)
         rows = parse_daily(client.get_text(GOLD_URL, params={"symbol": "XAU"}))
     else:
         raise ValueError("unknown asset")

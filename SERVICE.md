@@ -21,6 +21,8 @@ curl http://127.0.0.1:8765/v1/forecast/ndx/week
 
 `/healthz` 只表示进程存活。启动采集中、源数据缺失或预测已过期时，对应查询返回 503 和 Retry-After。每五分钟检查一次需要更新的记录。用 `--data-dir` 指定可写的持久化目录，默认使用 `~/.local/share/ai-digital-service`。Docker 镜像内目录为 `/data`，挂载时需确保运行用户可以写入。每个目录只运行一个采集进程。
 
+容器部署使用 `deploy/compose.yaml`，将外部网络名、镜像仓库、版本和数据目录分别设置为 `DIGITAL_NETWORK`、`REGISTRY_ENDPOINT`、`IMAGE_TAG`、`DATA_DIR`。数据目录须允许 UID 10001 写入。服务仅在容器网络监听。可通过 `DIGITAL_FEED_PROXY` 指定 FRED 和 Polymarket 的 SOCKS5 代理，使用 `socks5h://` 让代理端解析域名。新浪行情仍在本地采集。查询参数无法改变采集地址。
+
 ## 预测口径
 
 - `gold` 使用新浪 XAU 现货日线。按 CMES 日历估计交易日，采用纽约时间 17 点的日界。现货没有统一交易所收盘价，特殊休市和供应商划日规则可能有差异。

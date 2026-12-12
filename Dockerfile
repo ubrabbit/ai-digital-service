@@ -1,4 +1,5 @@
 FROM python:3.13-slim AS build
+ARG PIP_INDEX_URL
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE ./
 COPY digital_oracle/ digital_oracle/

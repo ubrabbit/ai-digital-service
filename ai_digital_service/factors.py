@@ -3,8 +3,9 @@
 from datetime import date
 from math import isfinite, log
 
-from digital_oracle.http import UrllibJsonClient
 from digital_oracle.providers.fred import FredProvider
+
+from .sources import FeedClient
 
 WINDOWS = {"day": 5, "week": 20}
 FRED_SERIES = ("DFII10", "DGS10", "VIXCLS")
@@ -13,7 +14,7 @@ FRED_SERIES = ("DFII10", "DGS10", "VIXCLS")
 def fred_series(name: str) -> dict[date, float]:
     if name not in FRED_SERIES:
         raise ValueError("unknown series")
-    source = FredProvider(UrllibJsonClient(timeout_seconds=6, retry_attempts=1))
+    source = FredProvider(FeedClient())
     rows = source.get_series(name, history_days=1100, allow_unlisted=True).observations
     return {date.fromisoformat(r.date): r.value for r in rows}
 

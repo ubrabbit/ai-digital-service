@@ -5,14 +5,13 @@ import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
-from digital_oracle.http import UrllibJsonClient
 from digital_oracle.providers.polymarket import PolymarketProvider
 
 from .archive import Archive
 from .factors import FRED_SERIES, WINDOWS, features, fred_series
 from .forecast import NY, SOURCES, forecast, periods
 from .markets import INSTRUMENTS, daily, market_series, quotes
-from .sources import history, market_book
+from .sources import FeedClient, history, market_book
 
 LOG = logging.getLogger("uvicorn.error")
 Snapshot = dict[tuple[str, str], dict]
@@ -127,9 +126,7 @@ class Collector:
     def collect_book(self) -> None:
         now = self.clock()
         target = periods("gold", now)[0][-1].isoformat()
-        provider = PolymarketProvider(
-            UrllibJsonClient(timeout_seconds=6, retry_attempts=1)
-        )
+        provider = PolymarketProvider(FeedClient())
         book = market_book(provider, target, now)
         if book:
             book["observed_at"] = self.clock().isoformat()
