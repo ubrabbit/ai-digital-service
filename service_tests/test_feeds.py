@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import httpx
 
+from ai_digital_service.markets import QUOTE_URL, quotes
 from ai_digital_service.sources import FeedClient
 from digital_oracle.providers.fred import FredProvider
 from digital_oracle.providers.polymarket import PolymarketProvider
@@ -37,3 +38,21 @@ class FeedTests(unittest.TestCase):
         with self.assertRaises(httpx.HTTPStatusError):
             PolymarketProvider(FeedClient()).get_event("gold")
         get.assert_called_once()
+
+    @patch.dict(os.environ, DIGITAL_FEED_PROXY="socks5h://proxy.test:1080")
+    @patch("httpx.get")
+    def test_intraday_batch_uses_egress_and_preserves_the_sina_referer(self, get):
+        get.return_value = httpx.Response(
+            200,
+            request=httpx.Request("GET", QUOTE_URL),
+            text='var hq_str_hf_GC="3754.467,,3753,3754,3763,3662,05:59:55,3745,3704,0,2,2,2026-12-12,name";',
+        )
+        with patch("digital_oracle.http.UrllibJsonClient.get_text", return_value=""):
+            result = quotes()
+        self.assertEqual(get.call_count, 1)
+        self.assertEqual(get.call_args.args, (QUOTE_URL,))
+        self.assertEqual(get.call_args.kwargs["proxy"], "socks5h://proxy.test:1080")
+        self.assertEqual(
+            get.call_args.kwargs["headers"]["Referer"], "https://finance.sina.com.cn/"
+        )
+        self.assertEqual(result["GC"]["date"], "2026-12-11")

@@ -33,12 +33,13 @@ MONTHS = [
 
 
 class FeedClient:
-    """FRED and Polymarket share the service egress. Sina stays local."""
+    """Shared egress for FRED, Polymarket and the Sina intraday batch."""
 
-    def get_text(self, url: str, *, params=None) -> str:
+    def get_text(self, url: str, *, params=None, headers=None) -> str:
         response = httpx.get(
             url,
             params=params,
+            headers=headers,
             proxy=os.getenv("DIGITAL_FEED_PROXY") or None,
             trust_env=False,
             timeout=20,

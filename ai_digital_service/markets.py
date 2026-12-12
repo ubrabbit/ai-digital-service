@@ -11,7 +11,7 @@ from digital_oracle.http import UrllibJsonClient
 from digital_oracle.providers._series import Observation
 
 from .forecast import NY
-from .sources import GOLD_URL, parse_daily
+from .sources import GOLD_URL, FeedClient, parse_daily
 
 LOG = logging.getLogger("uvicorn.error")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -98,12 +98,10 @@ def parse_quotes(text: str) -> dict[str, dict]:
 
 
 def quotes() -> dict[str, dict]:
-    client = UrllibJsonClient(
-        timeout_seconds=6,
-        retry_attempts=1,
-        headers={"Referer": "https://finance.sina.com.cn/"},
+    text = FeedClient().get_text(
+        QUOTE_URL, headers={"Referer": "https://finance.sina.com.cn/"}
     )
-    return parse_quotes(client.get_text(QUOTE_URL))
+    return parse_quotes(text)
 
 
 def market_series(
