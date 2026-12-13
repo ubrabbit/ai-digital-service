@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-13T01:16:02Z",
+  "title": "WorkBuddy 行情抽屉",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "琥珀橙",
+        "tonalRamp": ["oklch(15% 0.1408 70.17)", "oklch(26% 0.1408 70.17)", "oklch(38% 0.1408 70.17)", "oklch(49% 0.1408 70.17)", "oklch(61% 0.1408 70.17)", "oklch(72% 0.1408 70.17)", "oklch(84% 0.1408 70.17)", "oklch(95% 0.1408 70.17)"]
+      },
+      "rise": {
+        "role": "secondary",
+        "displayName": "上涨红",
+        "tonalRamp": ["oklch(15% 0.1660 19.84)", "oklch(26% 0.1660 19.84)", "oklch(38% 0.1660 19.84)", "oklch(49% 0.1660 19.84)", "oklch(61% 0.1660 19.84)", "oklch(72% 0.1660 19.84)", "oklch(84% 0.1660 19.84)", "oklch(95% 0.1660 19.84)"]
+      },
+      "fall": {
+        "role": "tertiary",
+        "displayName": "下跌绿",
+        "tonalRamp": ["oklch(15% 0.1369 170.19)", "oklch(26% 0.1369 170.19)", "oklch(38% 0.1369 170.19)", "oklch(49% 0.1369 170.19)", "oklch(61% 0.1369 170.19)", "oklch(72% 0.1369 170.19)", "oklch(84% 0.1369 170.19)", "oklch(95% 0.1369 170.19)"]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "石墨底",
+        "tonalRamp": ["oklch(15% 0.0156 256.81)", "oklch(26% 0.0156 256.81)", "oklch(38% 0.0156 256.81)", "oklch(49% 0.0156 256.81)", "oklch(61% 0.0156 256.81)", "oklch(72% 0.0156 256.81)", "oklch(84% 0.0156 256.81)", "oklch(95% 0.0156 256.81)"]
+      },
+      "layer": {
+        "role": "neutral",
+        "displayName": "详情底",
+        "tonalRamp": ["oklch(15% 0.0227 259.35)", "oklch(26% 0.0227 259.35)", "oklch(38% 0.0227 259.35)", "oklch(49% 0.0227 259.35)", "oklch(61% 0.0227 259.35)", "oklch(72% 0.0227 259.35)", "oklch(84% 0.0227 259.35)", "oklch(95% 0.0227 259.35)"]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "分隔线",
+        "tonalRamp": ["oklch(15% 0.0223 256.39)", "oklch(26% 0.0223 256.39)", "oklch(38% 0.0223 256.39)", "oklch(49% 0.0223 256.39)", "oklch(61% 0.0223 256.39)", "oklch(72% 0.0223 256.39)", "oklch(84% 0.0223 256.39)", "oklch(95% 0.0223 256.39)"]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "亮白标题",
+        "tonalRamp": ["oklch(15% 0.0045 258.32)", "oklch(26% 0.0045 258.32)", "oklch(38% 0.0045 258.32)", "oklch(49% 0.0045 258.32)", "oklch(61% 0.0045 258.32)", "oklch(72% 0.0045 258.32)", "oklch(84% 0.0045 258.32)", "oklch(95% 0.0045 258.32)"]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "浅灰报价",
+        "tonalRamp": ["oklch(15% 0.0164 253.92)", "oklch(26% 0.0164 253.92)", "oklch(38% 0.0164 253.92)", "oklch(49% 0.0164 253.92)", "oklch(61% 0.0164 253.92)", "oklch(72% 0.0164 253.92)", "oklch(84% 0.0164 253.92)", "oklch(95% 0.0164 253.92)"]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "蓝灰标注",
+        "tonalRamp": ["oklch(15% 0.0255 253.99)", "oklch(26% 0.0255 253.99)", "oklch(38% 0.0255 253.99)", "oklch(49% 0.0255 253.99)", "oklch(61% 0.0255 253.99)", "oklch(72% 0.0255 253.99)", "oklch(84% 0.0255 253.99)", "oklch(95% 0.0255 253.99)"]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "窗口标题",
+        "purpose": "标记整个抽屉。"
+      },
+      "subtitle": {
+        "displayName": "详情标题",
+        "purpose": "标明选中标的全名与单位。"
+      },
+      "body": {
+        "displayName": "行情正文",
+        "purpose": "标的与报价数字。"
+      },
+      "period": {
+        "displayName": "预测周期",
+        "purpose": "周期切换按钮。"
+      },
+      "label": {
+        "displayName": "辅助信息",
+        "purpose": "表头、时间与行情状态。"
+      }
+    },
+    "motion": [
+      {
+        "name": "drawer",
+        "value": ".22s cubic-bezier(.18,.8,.24,1)",
+        "purpose": "由右下角展开。"
+      },
+      {
+        "name": "compact",
+        "value": ".16s ease-out",
+        "purpose": "收起后显示两行摘要。"
+      },
+      {
+        "name": "probability",
+        "value": "transform .2s ease-out",
+        "purpose": "调整上涨概率的长度。"
+      },
+      {
+        "name": "button",
+        "value": "background-color .15s, color .15s",
+        "purpose": "切换按钮底色与文字颜色。"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "max-width",
+        "value": "399px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "摘要行",
+      "kind": "button",
+      "refersTo": "ticker",
+      "description": "同一行独立显示当日涨跌和日线方向概率。",
+      "html": "<div class=\"ds-mini\"><button class=\"ds-ticker\"><b>黄金</b><span>休</span><strong>+1.28%</strong><span>下跌概率 56.3%</span></button></div>",
+      "css": ".ds-mini{background:var(--panel,#171c23);padding:3px 5px;width:fit-content;border-radius:11px}.ds-ticker{border:0;padding:0;cursor:pointer;white-space:nowrap;transition:background-color .15s,color .15s}.ds-ticker:focus-visible{outline:2px solid var(--accent,#ffb454);outline-offset:-2px}.ds-ticker:active:not(:disabled){filter:brightness(.83)}@media(prefers-reduced-motion:reduce){.ds-ticker{transition:none}}.ds-ticker{font:13px/1.4 -apple-system, \"Helvetica Neue\", \"PingFang SC\", sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#f4f6f9);background:var(--panel,#171c23);display:grid;align-items:center;grid-template-columns:24px 15px 51px 85px;height:24px;padding:0 3px 0 5px;font-size:12px;text-align:right;border-radius:5px}.ds-ticker:hover{background:var(--layer,#222934)}.ds-ticker b{text-align:left;font-weight:550}.ds-ticker span{font-size:11px;color:var(--muted,#a3afbe);justify-self:center}.ds-ticker strong{color:var(--rise,#ff777c);font-size:13px;font-weight:620}.ds-ticker span:last-child{justify-self:end;color:var(--fall,#42d5ac)}"
+    },
+    {
+      "name": "刷新按钮",
+      "kind": "button",
+      "refersTo": "icon-button",
+      "description": "图标在悬停时变亮，键盘焦点使用琥珀色内框。",
+      "html": "<button class=\"ds-icon\" aria-label=\"刷新\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M20 4v6h-6M4 20v-6h6M20 10a8.25 8.25 0 0 0-14.6-3M4 14a8.25 8.25 0 0 0 14.6 3\"/></svg></button>",
+      "css": ".ds-icon{border:0;padding:0;cursor:pointer;white-space:nowrap;transition:background-color .15s,color .15s}.ds-icon:focus-visible{outline:2px solid var(--accent,#ffb454);outline-offset:-2px}.ds-icon:active:not(:disabled){filter:brightness(.83)}@media(prefers-reduced-motion:reduce){.ds-icon{transition:none}}.ds-icon{display:grid;place-items:center;color:var(--muted,#a3afbe);background:var(--panel,#171c23);width:29px;height:29px;border-radius:7px}.ds-icon:hover:not(:disabled){color:var(--ink,#f4f6f9);background:#313b47}.ds-icon:disabled{opacity:.62;cursor:default}.ds-icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}"
+    },
+    {
+      "name": "周期栏",
+      "kind": "nav",
+      "refersTo": "period-button",
+      "description": "当前周期用琥珀色文字和浅底标出。",
+      "html": "<nav class=\"ds-periods\" aria-label=\"预测周期\"><button aria-pressed=\"true\">日线</button><button aria-pressed=\"false\">周线</button><button aria-pressed=\"false\">今日</button><button aria-pressed=\"false\">明日</button><button aria-pressed=\"false\">下周一</button><button aria-pressed=\"false\">下周五</button></nav>",
+      "css": ".ds-periods{display:flex;max-width:392px;padding:3px;background:#0e131a;border-radius:9px}.ds-periods button{border:0;padding:0;cursor:pointer;white-space:nowrap;transition:background-color .15s,color .15s}.ds-periods button:focus-visible{outline:2px solid var(--accent,#ffb454);outline-offset:-2px}.ds-periods button:active:not(:disabled){filter:brightness(.83)}@media(prefers-reduced-motion:reduce){.ds-periods button{transition:none}}.ds-periods button{font:550 12px/1.4 -apple-system, \"Helvetica Neue\", \"PingFang SC\", sans-serif;flex:1 1 auto;padding:5px 4px;border-radius:6px;color:var(--muted,#a3afbe);background:transparent}.ds-periods button:hover{color:var(--ink,#f4f6f9)}.ds-periods button[aria-pressed=true]{color:var(--accent,#ffb454);background:#303640}"
+    },
+    {
+      "name": "行情行",
+      "kind": "button",
+      "refersTo": "quote-row",
+      "description": "选中行仅标的名称变为琥珀色，数值保留各自的方向。",
+      "html": "<div class=\"ds-quotes\"><button class=\"ds-row\" aria-pressed=\"true\"><span>黄金</span><span>3,729.70</span><strong>+1.28%</strong><strong>跌 56.3%</strong><span>−0.17%</span></button><button class=\"ds-row\" aria-pressed=\"false\"><span>纳指 100</span><span>26,312.85</span><strong>+1.28%</strong><strong>跌 51.8%</strong><span>−0.08%</span></button></div>",
+      "css": ".ds-quotes{max-width:410px;background:var(--panel,#171c23);padding:8px;overflow-x:auto}.ds-row{border:0;padding:0;cursor:pointer;white-space:nowrap;transition:background-color .15s,color .15s}.ds-row:focus-visible{outline:2px solid var(--accent,#ffb454);outline-offset:-2px}.ds-row:active:not(:disabled){filter:brightness(.83)}@media(prefers-reduced-motion:reduce){.ds-row{transition:none}}.ds-row{font:13px/1.4 -apple-system, \"Helvetica Neue\", \"PingFang SC\", sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#f4f6f9);background:var(--panel,#171c23);width:100%;min-width:338px;display:grid;grid-template-columns:1.04fr 1.26fr 1fr 1.23fr 1.05fr;align-items:center;text-align:right;padding:0 8px;height:37px;border-radius:6px}.ds-row:hover{background:#202630}.ds-row[aria-pressed=true]{background:#2b3039}.ds-row span:first-child{text-align:left;font-weight:535}.ds-row[aria-pressed=true] span:first-child{color:var(--accent,#ffb454)}.ds-row span:nth-child(2){color:var(--text,#c7cfd9)}.ds-row strong{font-weight:600;color:var(--rise,#ff777c)}.ds-row strong:nth-child(4),.ds-row span:last-child{color:var(--fall,#42d5ac)}@media(max-width:399px){.ds-row{font-size:12px;grid-template-columns:1fr 1.24fr 1fr 1.2fr 1fr}}"
+    },
+    {
+      "name": "方向概率",
+      "kind": "custom",
+      "refersTo": "probability-bar",
+      "description": "分界位置对应上涨概率，左右文字同时给出方向和百分比。",
+      "html": "<div class=\"ds-split\"><span>上涨 43.7%</span><div class=\"ds-bar\" aria-hidden=\"true\"><i></i></div><span>下跌 56.3%</span></div>",
+      "css": ".ds-split{font:13px/1.4 -apple-system, \"Helvetica Neue\", \"PingFang SC\", sans-serif;font-variant-numeric:tabular-nums;color:var(--ink,#f4f6f9);background:var(--panel,#171c23);display:flex;align-items:center;gap:12px;padding:11px 16px;background:var(--layer,#222934);font-weight:580;white-space:nowrap}.ds-split span:first-child{color:var(--rise,#ff777c)}.ds-split span:last-child{color:var(--fall,#42d5ac)}.ds-bar{flex:1;height:5px;overflow:hidden;background:var(--fall,#42d5ac);border-radius:3px}.ds-bar i{display:block;height:inherit;background:var(--rise,#ff777c);transform-origin:left;transform:scaleX(.437);transition:transform .2s ease-out}@media(prefers-reduced-motion:reduce){.ds-bar i{transition:none}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "桌面行情表",
+    "overview": "这份规范仅用于 macOS 的 `skills/market-drawer`。沿用 Futu 交易概览的石墨底色与红涨绿跌，方便用户在工作时快速扫读。\n\n同一标的的实际涨跌与预测方向可能相反。每项数据独立着色，切换周期时保持列对齐。",
+    "keyCharacteristics": [
+      "右下角固定，向左上展开。",
+      "等宽数字按列对齐。",
+      "选中标的与涨跌方向分色。"
+    ],
+    "rules": [
+      {
+        "name": "The Direction Rule",
+        "body": "红色表示涨，绿色表示跌。涨跌幅保留正负号，概率写明涨跌方向，持平用中性色。",
+        "section": "colors"
+      },
+      {
+        "name": "The Alignment Rule",
+        "body": "名称左对齐，数据右对齐。使用系统字体的等宽数字（tabular-nums），刷新时保持各列右缘稳定。",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do 分别标注行情时间与预测生成时间。"
+    ],
+    "donts": [
+      "Don't 用整行红绿底色概括方向，或把缺失值显示为零。"
+    ]
+  }
+}

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>行情抽屉</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="market.js"></script>
+  <script defer src="view.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="collapse" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="hide" viewBox="0 0 24 24"><path d="M3 3 21 21M10 5.2a10 10 0 0 1 2-.2c5.2 0 8.7 4.4 10 7a16 16 0 0 1-3 4m-3.1 2.1A10 10 0 0 1 12 19C6.8 19 3.3 14.6 2 12a15 15 0 0 1 4.1-5.2M10 10a3 3 0 0 0 4 4"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 4v6h-6M4 20v-6h6M20 10a8.25 8.25 0 0 0-14.6-3M4 14a8.25 8.25 0 0 0 14.6 3"/></symbol>
+  </svg>
+
+  <section id="mini" aria-label="黄金和纳指行情及日线预测">
+    <div id="mini-list"></div>
+    <div class="actions">
+      <button class="icon up-arrow" data-command="expand" title="展开行情与预测" aria-label="展开"><svg><use href="#collapse"/></svg></button>
+      <button class="icon" data-command="hide" title="完全隐藏 · 从菜单栏恢复" aria-label="隐藏"><svg><use href="#hide"/></svg></button>
+    </div>
+  </section>
+
+  <main id="drawer" hidden>
+    <header>
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M5 9v11m7-17v14m7-12v14" stroke-width="1.6"/><path d="M5 12v5m7-10v5m7-3v6" stroke-width="4.5"/>
+      </svg>
+      <h1>行情与预测</h1>
+      <span id="market-status" role="status">读取中</span>
+      <div class="actions">
+        <button class="icon" id="refresh-button" data-command="refresh" title="刷新行情和预测" aria-label="刷新"><svg><use href="#refresh"/></svg></button>
+        <button class="icon" data-command="collapse" title="收起 · Esc" aria-label="收起"><svg><use href="#collapse"/></svg></button>
+        <button class="icon" data-command="hide" title="完全隐藏 · 从菜单栏恢复" aria-label="隐藏"><svg><use href="#hide"/></svg></button>
+      </div>
+    </header>
+    <nav id="periods" aria-label="预测周期"></nav>
+    <div class="scroll">
+      <section aria-label="行情和预测对照">
+        <div class="columns labels"><span>标的</span><span>最新价</span><span>涨跌幅</span><span>预测概率</span><span>预计涨跌</span></div>
+        <div id="list"></div>
+        <div id="indices"></div>
+      </section>
+      <section id="details" aria-live="polite" aria-label="选中标的详情">
+        <div class="line"><h2 id="name"></h2><span id="target"></span></div>
+        <div id="probabilities">
+          <div class="line split"><span class="rise" id="up"></span><div class="bar"><i></i></div><span class="fall" id="down"></span></div>
+          <div class="line extra"><span id="expectation"></span><span id="interval"></span></div>
+          <div class="line extra" id="risk" hidden></div>
+        </div>
+        <p id="note" hidden></p>
+      </section>
+    </div>
+    <footer><span id="stamp"></span><span id="model-time"></span></footer>
+  </main>
+
+  <template id="ticker">
+    <button class="ticker"><b></b><span class="tag"></span><strong></strong><span class="prediction"></span></button>
+  </template>
+  <template id="instrument">
+    <button class="columns row">
+      <span class="name"></span><span class="price"></span><span class="change"></span><span class="prediction"></span><span class="estimate"></span>
+    </button>
+  </template>
+  <template id="index">
+    <div><span></span><b></b><strong></strong></div>
+  </template>
+</body>
+</html>
