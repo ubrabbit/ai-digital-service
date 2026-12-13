@@ -9,14 +9,13 @@ from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from starlette.testclient import TestClient
-
 from ai_digital_service.api import create_app
 from ai_digital_service.archive import Archive
 from ai_digital_service.client import strategy_factor
 from ai_digital_service.collector import Collector
 from ai_digital_service.instruments import ASSETS, SLOTS
 from ai_digital_service.sessions import schedule
+from service_tests.redis_case import RedisCase
 
 
 def local(stamp):
@@ -27,15 +26,16 @@ def prices(asset):
     return {d: 100 + i % 7 for i, d in enumerate(schedule(asset, 2026))}
 
 
-class Publication(unittest.TestCase):
+class Publication(RedisCase):
     def setUp(self):
+        super().setUp()
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "store.sqlite"
         self.now = local("2026-12-14 08:59:59")
         self.store = Archive(self.path)
         self.collector = Collector(self.store, clock=lambda: self.now)
-        self.client = TestClient(
+        self.client = self.http(
             create_app(
                 self.collector.records, clock=lambda: self.now, archive=self.store
             )
@@ -94,6 +94,27 @@ class Publication(unittest.TestCase):
             self.assertEqual(self.client.get("/v1/forecast?x=y").status_code, 400)
             self.assertEqual(self.client.post("/v1/forecast").status_code, 405)
             fetch.assert_not_called()
+
+    def test_reuse_calendar_without_freezing_time_or_issues(self):
+        self.collect("sse")
+
+        def read():
+            return self.client.get("/v1/forecast/sse").json()
+
+        with patch("ai_digital_service.sessions.schedule", wraps=schedule) as calendar:
+            self.assertEqual(read()["forecasts"]["today"]["status"], "scheduled")
+            self.now += timedelta(microseconds=4321)
+            self.assertEqual(read()["server_time"], self.now.isoformat())
+            self.assertEqual(calendar.call_count, 1)
+            for time, name in (("09:00", "today"), ("14:30", "tomorrow")):
+                self.now = local("2026-12-14 " + time)
+                self.assertEqual(read()["forecasts"][name]["status"], "unavailable")
+                self.collector.publish()
+                self.assertEqual(read()["forecasts"][name]["status"], "ready")
+            self.now = local("2026-12-14 15:00")
+            self.assertEqual(read()["forecasts"]["today"]["status"], "expired")
+            self.now = local("2026-12-15 00:00")
+            self.assertEqual(read()["forecasts"]["today"]["status"], "scheduled")
 
     def test_publish_only_when_due_and_read_back_unchanged(self):
         self.collect("sse")

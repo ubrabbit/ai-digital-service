@@ -1,16 +1,14 @@
 import tempfile
-import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
-
-from starlette.testclient import TestClient
 
 from ai_digital_service.api import create_app
 from ai_digital_service.archive import Archive
 from ai_digital_service.collector import Collector
 from ai_digital_service.forecast import predict
 from ai_digital_service.sessions import SHANGHAI, schedule
+from service_tests.redis_case import RedisCase
 
 
 def local(stamp):
@@ -35,14 +33,15 @@ def emotion(code="SH.513100"):
     }
 
 
-class Risk(unittest.TestCase):
+class Risk(RedisCase):
     def setUp(self):
+        super().setUp()
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.now = local("2026-12-14 14:28")
         self.store = Archive(Path(folder.name) / "archive.sqlite3")
         self.c = Collector(self.store, clock=lambda: self.now)
-        self.client = TestClient(
+        self.client = self.http(
             create_app(self.c.records, clock=lambda: self.now, archive=self.store)
         )
         self.c.prices["ndx"] = {

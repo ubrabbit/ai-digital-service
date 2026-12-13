@@ -100,11 +100,12 @@ curl -fsS --max-time 8 "$base/forecast" | jq '
 
 ## 启动与查询
 
-在仓库根目录用 Python 3.13 安装。服务默认监听本机。
+在仓库根目录用 Python 3.13 安装。服务默认监听本机，需要可用的内网 Redis。以下示例使用开发环境的映射端口和独立的逻辑库 4。
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install '.[service]'
+export DIGITAL_REDIS_URL=redis://127.0.0.1:16379/4
 .venv/bin/ai-digital-service --port 8765
 ```
 
@@ -136,11 +137,15 @@ factor = fetch_factor("http://127.0.0.1:8765", "gold", "day", datetime.now(timez
 
 ## 公开访问边界
 
-仅接受匿名 GET，拒绝请求体、查询参数和未列出的标的或周期。滚动 60 秒每个对端 IPv4 或 IPv6 /64 最多 30 次，单进程总计 600 次，超额返回 429 和 Retry-After。健康检查也计数。客户端指定的转发头无效。
+仅接受匿名 GET，拒绝请求体、查询参数和未列出的标的或周期。Redis 按服务端时间原子执行两项限制。每个 IPv4 或 IPv6 /64 在滚动 60 秒内最多 30 次，所有业务查询合计最多 600 次。超额返回 429。客户端按 `Retry-After` 等待，再随机错开重试。内网 `/healthz` 只检查进程存活，不占查询额度。
 
-公网入口使用 TLS 反向代理，设置请求头读取超时、连接上限和真实来源限流。后端按直连对端计数，同一反向代理下共享其额度。部署多副本时须在入口统一限流。服务不需要交易凭据。
+容器部署另需设置 `DIGITAL_REDIS_URL` 和 `DIGITAL_GATEWAY_HOST`。后者是隔离网络内 Futu 网关的服务名。网关限制连接与流量，清除外部请求头后写入 `X-Digital-Client`。仅当直连地址匹配网关时，后端读取此字段。单独运行时不设置网关名，按直连地址计数。服务不需要交易凭据。
+
+预测和行情读取当前快照，每次检查有效期。历史、因子与订单簿的查询结果在 Redis 缓存 20 至 40 秒，最后 5 秒由单个请求触发后台刷新，到期后不再返回旧值。空结果只缓存 3 至 6 秒。同一键的并发缺失合并读取，每个进程最多同时处理 4 个存档读取任务。Redis 超时或不可用时短暂暂停查询，返回 503 和 `Retry-After`，不直接回源 SQLite。采集、定时发布和归档继续运行。
 
 ## 验证
+
+确保 `redis-server` 在 PATH 中。服务测试会启用临时 Unix 套接字和独立的 Redis 进程，不连接开发库。
 
 ```sh
 .venv/bin/python -m pip install '.[service,service-test]'

@@ -1,15 +1,15 @@
+import os
 import unittest
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from starlette.testclient import TestClient
-
-from ai_digital_service.api import RateLimit, create_app
+from ai_digital_service.api import create_app
 from ai_digital_service.client import fetch_factor, strategy_factor
 from ai_digital_service.forecast import forecast, periods, predict
 from ai_digital_service.sources import market_book, parse_daily
 from digital_oracle.providers._series import Observation
+from service_tests.redis_case import RedisCase
 
 NOW = datetime(2026, 12, 13, tzinfo=timezone.utc)
 
@@ -105,8 +105,9 @@ class ForecastTests(unittest.TestCase):
                     self.assertIn(value["quality"], ("wide", "stale"))
 
 
-class ApiTests(unittest.TestCase):
+class ApiTests(RedisCase):
     def setUp(self):
+        super().setUp()
         self.item = forecast(
             "gold",
             "day",
@@ -114,9 +115,8 @@ class ApiTests(unittest.TestCase):
             periods("gold", NOW)[0],
         )
         self.item["generated_at"] = NOW.isoformat()
-        self.client = TestClient(
+        self.client = self.http(
             create_app({("gold", "day"): self.item}, clock=lambda: NOW),
-            client=("127.0.0.1", 4000),
         )
         self.path = "/v1/forecast/gold/day"
 
@@ -141,7 +141,7 @@ class ApiTests(unittest.TestCase):
 
     def test_expiry(self):
         later = datetime(2026, 12, 14, 22, tzinfo=timezone.utc)
-        client = TestClient(
+        client = self.http(
             create_app({("gold", "day"): self.item}, clock=lambda: later)
         )
         self.assertEqual(client.get(self.path).status_code, 503)
@@ -188,8 +188,18 @@ class ApiTests(unittest.TestCase):
         self.assertGreater(int(r.headers["retry-after"]), 0)
 
     def test_global_budget_and_recovery(self):
-        limiter = RateLimit()
+        os.environ["DIGITAL_GATEWAY_HOST"] = "127.0.0.1"
+        gateway = self.http(create_app({("gold", "day"): self.item}, clock=lambda: NOW))
         for i in range(600):
-            self.assertEqual(limiter.retry_after(str(i), 5), 0)
-        self.assertEqual(limiter.retry_after("new", 6), 59)
-        self.assertEqual(limiter.retry_after("new", 65), 0)
+            r = gateway.get(
+                self.path, headers={"X-Digital-Client": f"192.0.2.{i // 30 + 1}"}
+            )
+            self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.client.get(self.path).status_code, 429)
+        # Move the oldest accepted hits outside of the rolling minute.
+        for key in self.db.scan_iter():
+            if self.db.type(key) == b"zset":
+                self.assertTrue(0 < self.db.ttl(key) <= 60)
+                self.db.zadd(key, {self.db.zrange(key, 0, 0)[0]: 0})
+        self.assertEqual(self.client.get(self.path).status_code, 200)
+        self.assertEqual(self.client.get(self.path).status_code, 429)

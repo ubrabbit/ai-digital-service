@@ -1,11 +1,8 @@
 import tempfile
-import unittest
 from datetime import date, datetime, timedelta, timezone
 from math import log
 from pathlib import Path
 from unittest.mock import patch
-
-from starlette.testclient import TestClient
 
 from ai_digital_service.api import create_app
 from ai_digital_service.archive import Archive
@@ -14,12 +11,14 @@ from ai_digital_service.factors import feature
 from ai_digital_service.forecast import periods
 from ai_digital_service.instruments import ASSETS
 from ai_digital_service.markets import market_series, parse_dxy, parse_quotes
+from service_tests.redis_case import RedisCase
 
 NOW = datetime(2026, 12, 13, tzinfo=timezone.utc)
 
 
-class ArchiveTests(unittest.TestCase):
+class ArchiveTests(RedisCase):
     def setUp(self):
+        super().setUp()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "test.sqlite"
@@ -40,7 +39,7 @@ class ArchiveTests(unittest.TestCase):
             "p_down": 0.4,
             "move": {"expected_pct": 0.4},
         }
-        self.client = TestClient(create_app({}, clock=lambda: NOW, archive=self.store))
+        self.client = self.http(create_app({}, clock=lambda: NOW, archive=self.store))
 
     def test_immutable_on_restart_and_delayed_settlement(self):
         self.store.save_forecast(self.item)
@@ -168,6 +167,7 @@ class ArchiveTests(unittest.TestCase):
 
     def test_market_board_projects_only_live_probabilities(self):
         risk = {"probability_abs_move_ge_2pct": 0.13, "volatility_risk": "high"}
+        self.item["expires_at"] = (NOW + timedelta(minutes=1)).isoformat()
         self.store.save_forecast(
             {**self.item, "model": "conditional-frequency-v3", "risk": risk}
         )
@@ -180,8 +180,16 @@ class ArchiveTests(unittest.TestCase):
                 "missing": [],
             }
             now = NOW
-            client = TestClient(create_app(archive=self.store, clock=lambda: now))
-            rows = client.get("/v1/markets").json()["forecasts"]
+            client = self.http(create_app(archive=self.store, clock=lambda: now))
+            from starlette.responses import JSONResponse
+
+            with patch(
+                "ai_digital_service.api.JSONResponse", wraps=JSONResponse
+            ) as encode:
+                reply = client.get("/v1/markets")
+                rows = reply.json()["forecasts"]
+                self.assertEqual(client.get("/v1/markets").content, reply.content)
+                self.assertEqual(encode.call_count, 1)
             self.assertEqual(rows[0]["p_up"], self.item["p_up"])
             self.assertEqual(rows[0]["move"], self.item["move"])
             self.assertEqual(rows[0]["risk"], risk)
@@ -191,8 +199,13 @@ class ArchiveTests(unittest.TestCase):
             self.assertNotIn("polymarket", rows[0])
             self.assertNotIn("factors", rows[0])
             now = datetime.fromisoformat(self.item["expires_at"])
-            collector.board["observed_at"] = now.isoformat()
             self.assertEqual(client.get("/v1/markets").json()["forecasts"], [])
+            collector.board = {
+                **collector.board,
+                "observed_at": now.isoformat(),
+                "markets": {"SI": {}},
+            }
+            self.assertIn("SI", client.get("/v1/markets").json()["markets"])
             now += timedelta(minutes=16)
             self.assertEqual(client.get("/v1/markets").status_code, 503)
 

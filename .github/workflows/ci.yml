@@ -1,7 +1,6 @@
 name: Tests (CI)
 
-# Offline only: byte-compile, the unit tests, and a check that the package
-# installs and its command starts. No network calls, no secrets.
+# Tests use local fixtures and a private Redis socket. No provider calls or secrets.
 
 on:
   push:
@@ -44,3 +43,22 @@ jobs:
         run: |
           digital-oracle --version
           digital-oracle topics
+
+  service:
+    name: Digital API and Redis
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install service test dependencies
+        run: |
+          if ! command -v redis-server >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends redis-server
+          fi
+          python -m pip install '.[service,service-test]'
+      - name: Service and concurrent query tests
+        run: python -m unittest discover -s service_tests

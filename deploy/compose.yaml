@@ -5,6 +5,8 @@ services:
     environment:
       TZ: Asia/Shanghai
       DIGITAL_FEED_PROXY: ${DIGITAL_FEED_PROXY:-}
+      DIGITAL_REDIS_URL: ${DIGITAL_REDIS_URL:?}
+      DIGITAL_GATEWAY_HOST: ${DIGITAL_GATEWAY_HOST:?}
     volumes:
       - ${DATA_DIR:?}:/data
     networks: [digital]

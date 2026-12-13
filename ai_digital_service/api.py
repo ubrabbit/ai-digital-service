@@ -2,26 +2,26 @@
 
 import argparse
 import asyncio
-import ipaddress
-import math
-import time
-from collections import Counter, deque
+import os
+import random
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from .archive import Archive
 from .collector import Collector, Snapshot, current, utcnow
 from .factors import WINDOWS
 from .instruments import ASSETS, HORIZONS, SLOTS
+from .queries import Queries, QueryBusy
 from .sessions import SHANGHAI, slots
 
 BOARD_FIELDS = (
@@ -41,29 +41,6 @@ BOARD_FIELDS = (
 )
 
 
-class RateLimit:
-    """At most 600 retained hits across all peers. Called on one event loop."""
-
-    def __init__(self) -> None:
-        self.hits: deque[tuple[float, str]] = deque()
-        self.counts: Counter[str] = Counter()
-
-    def retry_after(self, peer: str, now: float) -> int:
-        while self.hits and self.hits[0][0] <= now - 60:
-            _, key = self.hits.popleft()
-            self.counts[key] -= 1
-            if not self.counts[key]:
-                del self.counts[key]
-        if len(self.hits) >= 600:
-            return math.ceil(self.hits[0][0] + 60 - now)
-        if self.counts[peer] >= 30:
-            oldest = next(t for t, key in self.hits if key == peer)
-            return math.ceil(oldest + 60 - now)
-        self.hits.append((now, peer))
-        self.counts[peer] += 1
-        return 0
-
-
 def create_app(
     records: Snapshot | None = None,
     *,
@@ -76,7 +53,7 @@ def create_app(
         )
     collector = Collector(archive, clock) if records is None else None
     cache = collector.records if collector else records
-    limiter = RateLimit()
+    queries = Queries()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -87,10 +64,15 @@ def create_app(
             if task:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+            await queries.close()
+
+    # Session boundaries are whole seconds. Cache plans, never their published
+    # values: a collector can finish an issue while the calendar is unchanged.
+    plan_for = lru_cache(maxsize=2 * len(ASSETS))(slots)
 
     def published(asset: str, now: datetime) -> dict:
         try:
-            plan = slots(asset, now)
+            plan = plan_for(asset, now.replace(microsecond=0)).copy()
         except ValueError:
             return {
                 name: {
@@ -168,18 +150,34 @@ def create_app(
             data["polymarket"] = None
         return JSONResponse(data)
 
-    async def history(request: Request) -> JSONResponse:
+    async def archived(
+        request: Request, read: Callable[[], list], *, horizon: str | None = None
+    ) -> Response:
+        def load() -> bytes:
+            items = read() if archive else []
+            if not items:
+                return b""
+            data = {"items": items}
+            if horizon:
+                data["horizon"] = horizon
+            return JSONResponse(data).body
+
+        body = await queries.cached(request.scope["path"], load)
+        if not body:
+            if horizon:
+                return JSONResponse(
+                    {"error": "factors_unavailable"}, 503, headers={"Retry-After": "6"}
+                )
+            return JSONResponse({"items": []})
+        return Response(body, media_type="application/json")
+
+    async def history(request: Request) -> Response:
         asset, horizon = request.path_params["asset"], request.path_params["horizon"]
         if asset not in ASSETS or horizon not in HORIZONS:
             return JSONResponse({"error": "unknown_forecast"}, 404)
-        items = (
-            await asyncio.to_thread(archive.forecasts, asset, horizon)
-            if archive
-            else []
-        )
-        return JSONResponse({"items": items})
+        return await archived(request, lambda: archive.forecasts(asset, horizon))
 
-    async def books(request: Request) -> JSONResponse:
+    async def books(request: Request) -> Response:
         target = request.path_params.get("target")
         if target is not None:
             try:
@@ -187,19 +185,21 @@ def create_app(
                     raise ValueError
             except ValueError:
                 return JSONResponse({"error": "invalid_target"}, 400)
-        items = await asyncio.to_thread(archive.books, target) if archive else []
-        return JSONResponse({"items": items})
+        return await archived(request, lambda: archive.books(target))
 
-    async def factors(request: Request) -> JSONResponse:
+    async def factors(request: Request) -> Response:
         horizon = request.path_params["horizon"]
         if horizon not in WINDOWS:
             return JSONResponse({"error": "unknown_horizon"}, 404)
-        items = await asyncio.to_thread(archive.factors, horizon) if archive else []
-        if not items:
-            return JSONResponse({"error": "factors_unavailable"}, 503)
-        return JSONResponse({"horizon": horizon, "items": items})
+        return await archived(
+            request, lambda: archive.factors(horizon), horizon=horizon
+        )
 
-    async def markets(request: Request) -> JSONResponse:
+    encoded_board: bytes = b""
+    board_version: tuple = ()
+
+    async def markets(request: Request) -> Response:
+        nonlocal board_version, encoded_board
         board = collector.board if collector else {}
         now = clock()
         if not board.get("markets") or now - datetime.fromisoformat(
@@ -208,13 +208,23 @@ def create_app(
             return JSONResponse(
                 {"error": "markets_unavailable"}, 503, headers={"Retry-After": "60"}
             )
-        # Share one read with market dashboards. A live order book has a shorter lifetime.
-        forecasts = [
-            {key: item[key] for key in BOARD_FIELDS}
+        active = [
+            item
             for item in list(cache.values())
             if item["horizon"] in WINDOWS and current(item, now)
         ]
-        return JSONResponse({**board, "forecasts": forecasts})
+        version = (
+            board["observed_at"],
+            tuple(
+                (item["asset"], item["horizon"], item["generated_at"])
+                for item in active
+            ),
+        )
+        if version != board_version:
+            forecasts = [{key: item[key] for key in BOARD_FIELDS} for item in active]
+            encoded_board = JSONResponse({**board, "forecasts": forecasts}).body
+            board_version = version
+        return Response(encoded_board, media_type="application/json")
 
     async def health(request: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
@@ -236,18 +246,6 @@ def create_app(
     app.router.redirect_slashes = False
 
     async def guard(request: Request, call_next):
-        peer = request.client.host if request.client else "unknown"
-        if ":" in peer:
-            address = ipaddress.IPv6Address(peer)
-            peer = str(
-                address.ipv4_mapped
-                or ipaddress.IPv6Network((address, 64), strict=False)
-            )
-        delay = limiter.retry_after(peer, time.monotonic())
-        if delay:
-            return JSONResponse(
-                {"error": "rate_limited"}, 429, headers={"Retry-After": str(delay)}
-            )
         if request.method != "GET":
             return JSONResponse({"error": "get_only"}, 405, headers={"Allow": "GET"})
         if (
@@ -257,12 +255,37 @@ def create_app(
             or request.headers.get("content-length", "0") != "0"
         ):
             return JSONResponse({"error": "invalid_request"}, 400)
-        response = await call_next(request)
+        if request.scope["path"] == "/healthz":
+            return await call_next(request)
+        if not request.client:
+            return JSONResponse({"error": "invalid_client"}, 400)
+        try:
+            peer = await queries.gateway.peer(
+                request.client.host, request.headers.get("x-digital-client")
+            )
+        except ValueError:
+            return JSONResponse({"error": "invalid_client"}, 400)
+        delay = await queries.retry_after(peer)
+        if delay:
+            return JSONResponse(
+                {"error": "rate_limited"}, 429, headers={"Retry-After": str(delay)}
+            )
+        return await call_next(request)
+
+    async def protect(request: Request, call_next):
+        try:
+            response = await guard(request, call_next)
+        except QueryBusy:
+            response = JSONResponse(
+                {"error": "temporarily_unavailable"},
+                503,
+                headers={"Retry-After": str(random.randint(2, 4))},
+            )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    app.add_middleware(BaseHTTPMiddleware, dispatch=guard)
+    app.add_middleware(BaseHTTPMiddleware, dispatch=protect)
     return app
 
 
@@ -274,6 +297,8 @@ def main() -> None:
         "--data-dir", type=Path, default=Path.home() / ".local/share/ai-digital-service"
     )
     args = parser.parse_args()
+    if not os.environ.get("DIGITAL_REDIS_URL"):
+        parser.error("Set DIGITAL_REDIS_URL to the internal Redis endpoint")
     uvicorn.run(
         create_app(archive=Archive(args.data_dir / "archive.sqlite3")),
         host=args.host,
