@@ -25,6 +25,8 @@ class ArchiveTests(RedisCase):
         self.store = Archive(self.path)
         self.item = {
             "asset": "gold",
+            "symbol": "XAU",
+            "as_of_close": "2026-12-11T22:00:00+00:00",
             "horizon": "day",
             "target": "2026-12-14",
             "as_of": "2026-12-11",
@@ -190,7 +192,9 @@ class ArchiveTests(RedisCase):
                 rows = reply.json()["forecasts"]
                 self.assertEqual(client.get("/v1/markets").content, reply.content)
                 self.assertEqual(encode.call_count, 1)
-            self.assertEqual(rows[0]["p_up"], self.item["p_up"])
+            for field in ("symbol", "as_of_close", "base_up", "p_up"):
+                self.assertEqual(rows[0][field], self.item[field])
+            self.assertEqual(rows[0]["model"], "conditional-frequency-v3")
             self.assertEqual(rows[0]["move"], self.item["move"])
             self.assertEqual(rows[0]["risk"], risk)
             self.assertEqual(rows[0]["asset"], "gold")

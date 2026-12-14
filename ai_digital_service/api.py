@@ -26,6 +26,10 @@ from .sessions import SHANGHAI, slots
 
 BOARD_FIELDS = (
     "asset",
+    "symbol",
+    "model",
+    "as_of_close",
+    "base_up",
     "horizon",
     "target",
     "as_of",
